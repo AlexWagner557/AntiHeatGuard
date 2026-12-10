@@ -124,7 +124,9 @@ public sealed partial class WidgetWindow : Window
     {
         if (_allowClose) return;
         args.Cancel = true;
-        CloseRequested?.Invoke();
+        // После отмены WM_CLOSE WinUI восстанавливает видимость. Скрываем окно
+        // следующей командой очереди, когда обработка закрытия уже завершена.
+        DispatcherQueue.TryEnqueue(() => CloseRequested?.Invoke());
     }
 
     internal void Update(IReadOnlyList<SensorReading> readings, IReadOnlyList<FanReading> fans)
