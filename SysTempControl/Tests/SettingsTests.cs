@@ -63,6 +63,18 @@ public sealed class SettingsTests : IDisposable
         Assert.Equal("Full", settings.WidgetStyle);
         Assert.Equal("ru", settings.Language);
         Assert.Empty(settings.DisabledSensorIds);
+        Assert.NotEmpty(settings.Profiles);
+        Assert.NotEmpty(settings.StaticPresets);
+    }
+
+    [Fact]
+    public async Task MissingFileCreatesCompleteDefaults()
+    {
+        var settings = await new SettingsStore(Path.Combine(_temp, "missing.json")).LoadAsync();
+
+        Assert.NotEmpty(settings.Profiles);
+        Assert.NotEmpty(settings.StaticPresets);
+        Assert.Equal(ProfileLibrary.Optimal, settings.ActiveProfile);
     }
 
     [Theory]
@@ -131,6 +143,41 @@ public sealed class SettingsTests : IDisposable
         await store.FlushAsync();
         Assert.Equal(99, (await store.LoadAsync()).WidgetLeft);
         Assert.Single(Directory.GetFiles(_temp));
+    }
+
+    [Fact]
+    public async Task WidgetPositionStyleAndGroupsRoundTrip()
+    {
+        var store = new SettingsStore(Path.Combine(_temp, "settings.json"));
+        var settings = new AppSettings
+        {
+            WidgetLeft = -1800,
+            WidgetTop = 140,
+            WidgetStyle = "CompactVertical",
+            Mode = "TrayAndWidget",
+            ProfileGroups =
+            [
+                new ProfileGroup
+                {
+                    Name = "Игры",
+                    ProfileName = ProfileLibrary.Aggressive,
+                    Programs = ["game.exe", "launcher"]
+                }
+            ]
+        };
+
+        store.QueueSave(settings);
+        await store.FlushAsync();
+        var restored = await store.LoadAsync();
+
+        Assert.Equal(-1800, restored.WidgetLeft);
+        Assert.Equal(140, restored.WidgetTop);
+        Assert.Equal("CompactVertical", restored.WidgetStyle);
+        Assert.Equal("TrayAndWidget", restored.Mode);
+        var group = Assert.Single(restored.ProfileGroups);
+        Assert.Equal("Игры", group.Name);
+        Assert.Equal(ProfileLibrary.Aggressive, group.ProfileName);
+        Assert.Equal(["game.exe", "launcher"], group.Programs);
     }
 
     public void Dispose() => Directory.Delete(_temp, recursive: true);

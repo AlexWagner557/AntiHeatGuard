@@ -15,7 +15,7 @@ internal sealed class TemperatureSnapshots(int count)
         {
             if (SamplingBuffer[index] is { } value && !float.IsFinite(value))
                 SamplingBuffer[index] = null;
-            changed |= !Nullable.Equals(SamplingBuffer[index], previous[index]);
+            changed |= SamplingBuffer[index] != previous[index];
         }
 
         if (changed)

@@ -89,6 +89,29 @@ internal static class TrayIconRenderer
         return new RenderedIcon(bitmap);
     }
 
+    /// <summary>Статичная иконка-градусник для режима с видимым виджетом.</summary>
+    internal static RenderedIcon CreateThermometer()
+    {
+        var bitmap = new Bitmap(Size, Size);
+        using (var graphics = Graphics.FromImage(bitmap))
+        {
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            var body = Color.FromArgb(235, 235, 235);
+            var mercury = Color.FromArgb(239, 83, 80);
+
+            using (var brush = new SolidBrush(body))
+                graphics.FillEllipse(brush, 9, 20, 14, 14);
+            using (var brush = new SolidBrush(body))
+            using (var path = RoundedRect(new Rectangle(12, 3, 8, 24), 4))
+                graphics.FillPath(brush, path);
+            using (var brush = new SolidBrush(mercury))
+                graphics.FillEllipse(brush, 12, 23, 8, 8);
+            using (var brush = new SolidBrush(mercury))
+                graphics.FillRectangle(brush, 14, 10, 4, 16);
+        }
+        return new RenderedIcon(bitmap);
+    }
+
     private static GraphicsPath RoundedRect(Rectangle bounds, int radius)
     {
         var path = new GraphicsPath();

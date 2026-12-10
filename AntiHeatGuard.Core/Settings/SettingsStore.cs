@@ -25,12 +25,12 @@ internal sealed class SettingsStore(string path)
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
-            return new();
+            settings = new AppSettings();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
             Trace.TraceWarning("Настройки не прочитаны: {0}", error.Message);
-            return new();
+            settings = new AppSettings();
         }
 
         var migrated = settings.EnabledSensorIds is not null;
