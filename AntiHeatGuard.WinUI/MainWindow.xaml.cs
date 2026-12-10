@@ -5,9 +5,9 @@ using SysTempControl;
 namespace AntiHeatGuard.WinUI;
 
 /// <summary>
-/// Первый шаг миграции: окно со списком температур и оборотов вентиляторов
-/// из общего ядра. Управление вентиляторами здесь не включается (только чтение).
-/// Трей, виджет и настройки переносятся следующими этапами.
+/// Окно со списком температур и оборотов вентиляторов из общего ядра.
+/// Сервисы принадлежат приложению: закрытие окна не останавливает трей.
+/// Управление вентиляторами здесь не включается (только чтение).
 /// </summary>
 public sealed partial class MainWindow : Window
 {
@@ -19,19 +19,14 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
 
-        _sensors = new SensorService(log => System.Diagnostics.Debug.WriteLine(log));
-        _fans = new FanService(log => System.Diagnostics.Debug.WriteLine(log));
+        var app = (App)Application.Current;
+        _sensors = app.Sensors;
+        _fans = app.Fans;
         RefreshReadings();
 
-        _sensors.StartPolling();
-        _fans.StartPolling();
         _timer.Tick += (_, _) => RefreshReadings();
         _timer.Start();
-        Closed += async (_, _) =>
-        {
-            await _sensors.StopAsync();
-            await _fans.StopAsync();
-        };
+        Closed += (_, _) => _timer.Stop();
     }
 
     private void RefreshReadings()

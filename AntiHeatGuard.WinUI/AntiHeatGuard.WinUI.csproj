@@ -24,7 +24,13 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
+    <PackageReference Include="H.NotifyIcon.WinUI" Version="2.4.1" />
     <ProjectReference Include="..\AntiHeatGuard.Core\AntiHeatGuard.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\SysTempControl\Assets\Orbitron-Bold.ttf"
+             Link="Assets\Orbitron-Bold.ttf" CopyToOutputDirectory="CopyIfNewer" />
   </ItemGroup>
 
 </Project>
