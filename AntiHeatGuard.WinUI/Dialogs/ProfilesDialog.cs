@@ -4,10 +4,10 @@ using SysTempControl;
 
 namespace AntiHeatGuard.WinUI;
 
-/// <summary>Редактор динамических профилей; оригинальные настройки меняются только после сохранения.</summary>
+/// <summary>Отображение ProfilesEditorState; правила редактирования находятся в Core.</summary>
 internal sealed class ProfilesDialog : ContentDialog
 {
-    private readonly List<CoolingProfile> _copies;
+    private readonly ProfilesEditorState _state;
     private readonly ComboBox _selector = new() { MinWidth = 240 };
     private readonly TextBox _name = new() { MinWidth = 240 };
     private readonly NumberBox _enterTemp = Number(30, 95);
@@ -18,16 +18,13 @@ internal sealed class ProfilesDialog : ContentDialog
     private readonly NumberBox _armSeconds = Number(0, 120);
     private readonly NumberBox _releaseSeconds = Number(5, 600);
     private readonly Button _delete = new() { Content = "Удалить", MinWidth = 110 };
-    private int _current = -1;
     private bool _updating;
 
     internal List<CoolingProfile>? Result { get; private set; }
 
     internal ProfilesDialog(IReadOnlyList<CoolingProfile> profiles)
     {
-        _copies = profiles.Select(Clone).ToList();
-        if (_copies.Count == 0) _copies = ProfileLibrary.Defaults();
-
+        _state = new ProfilesEditorState(profiles);
         Title = "Динамические профили";
         PrimaryButtonText = "Сохранить";
         CloseButtonText = "Отмена";
@@ -61,7 +58,7 @@ internal sealed class ProfilesDialog : ContentDialog
         content.Children.Add(manage);
         Content = new ScrollViewer { Content = content, MaxHeight = 620 };
 
-        foreach (var profile in _copies) _selector.Items.Add(profile.Name);
+        foreach (var profile in _state.Items) _selector.Items.Add(profile.Name);
         _selector.SelectionChanged += (_, _) =>
         {
             if (!_updating) ShowProfile(_selector.SelectedIndex);
@@ -73,36 +70,38 @@ internal sealed class ProfilesDialog : ContentDialog
     private void AddProfile()
     {
         CommitCurrent();
-        var copy = _current >= 0 && _current < _copies.Count
-            ? Clone(_copies[_current]) : Clone(_copies[0]);
-        copy.Name = UniqueName("Новый режим");
-        _copies.Add(copy);
+        var copy = _state.AddCopy();
         _updating = true;
         _selector.Items.Add(copy.Name);
+        _selector.SelectedIndex = _state.CurrentIndex;
         _updating = false;
-        _selector.SelectedIndex = _copies.Count - 1;
+        LoadCurrent();
     }
 
     private void DeleteProfile()
     {
-        if (_copies.Count <= 1 || _current < 0 || _current >= _copies.Count) return;
-        var removed = _current;
-        _copies.RemoveAt(removed);
+        if (_state.Items.Count <= 1 || _state.Current is null) return;
+        var removed = _state.CurrentIndex;
+        _state.DeleteCurrent();
         _updating = true;
         _selector.Items.RemoveAt(removed);
+        _selector.SelectedIndex = _state.CurrentIndex;
         _updating = false;
-        _current = -1;
-        _selector.SelectedIndex = Math.Min(removed, _copies.Count - 1);
-        _delete.IsEnabled = _copies.Count > 1;
+        LoadCurrent();
     }
 
     private void ShowProfile(int index)
     {
         CommitCurrent();
-        _current = index;
-        _delete.IsEnabled = _copies.Count > 1;
-        if (index < 0 || index >= _copies.Count) return;
-        var profile = _copies[index];
+        _state.CurrentIndex = index;
+        LoadCurrent();
+    }
+
+    private void LoadCurrent()
+    {
+        _delete.IsEnabled = _state.Items.Count > 1;
+        var profile = _state.Current;
+        if (profile is null) return;
         _updating = true;
         _name.Text = profile.Name;
         _enterTemp.Value = profile.EnterTemp;
@@ -117,8 +116,7 @@ internal sealed class ProfilesDialog : ContentDialog
 
     private void CommitCurrent()
     {
-        if (_updating || _current < 0 || _current >= _copies.Count) return;
-        var profile = _copies[_current];
+        if (_updating || _state.Current is not { } profile) return;
         var name = _name.Text.Trim();
         if (name.Length > 0) profile.Name = name;
         profile.EnterTemp = Value(_enterTemp, profile.EnterTemp);
@@ -130,35 +128,14 @@ internal sealed class ProfilesDialog : ContentDialog
         profile.ReleaseSeconds = (int)Value(_releaseSeconds, profile.ReleaseSeconds);
 
         _updating = true;
-        _selector.Items[_current] = profile.Name;
+        _selector.Items[_state.CurrentIndex] = profile.Name;
         _updating = false;
     }
 
     private void CommitAndValidate()
     {
         CommitCurrent();
-        foreach (var profile in _copies)
-        {
-            if (profile.FullSpeedTemp <= profile.EnterTemp)
-                profile.FullSpeedTemp = profile.EnterTemp + 5;
-            if (profile.MaxPercent < profile.MinPercent)
-                profile.MaxPercent = profile.MinPercent;
-            if (profile.MinPercent < profile.BaselinePercent)
-                profile.MinPercent = profile.BaselinePercent;
-        }
-        ProfileLibrary.NormalizeNames(_copies);
-        Result = _copies.Select(Clone).ToList();
-    }
-
-    private string UniqueName(string baseName)
-    {
-        var names = new HashSet<string>(_copies.Select(profile => profile.Name), StringComparer.OrdinalIgnoreCase);
-        if (!names.Contains(baseName)) return baseName;
-        for (var number = 2; ; number++)
-        {
-            var candidate = $"{baseName} {number}";
-            if (!names.Contains(candidate)) return candidate;
-        }
+        Result = _state.Complete();
     }
 
     private static NumberBox Number(double minimum, double maximum) => new()
@@ -188,16 +165,4 @@ internal sealed class ProfilesDialog : ContentDialog
         grid.Children.Add(editor);
         panel.Children.Add(grid);
     }
-
-    private static CoolingProfile Clone(CoolingProfile source) => new()
-    {
-        Name = source.Name,
-        EnterTemp = source.EnterTemp,
-        FullSpeedTemp = source.FullSpeedTemp,
-        MinPercent = source.MinPercent,
-        MaxPercent = source.MaxPercent,
-        BaselinePercent = source.BaselinePercent,
-        ArmSeconds = source.ArmSeconds,
-        ReleaseSeconds = source.ReleaseSeconds
-    };
 }

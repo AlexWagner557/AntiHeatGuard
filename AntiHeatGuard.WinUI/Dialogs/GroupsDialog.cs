@@ -4,11 +4,11 @@ using SysTempControl;
 
 namespace AntiHeatGuard.WinUI;
 
-/// <summary>Группы программ и приоритет автоматического выбора режима охлаждения.</summary>
+/// <summary>Отображение GroupsEditorState; приоритет и валидация находятся в Core.</summary>
 internal sealed class GroupsDialog : ContentDialog
 {
-    private readonly List<ProfileGroup> _copies;
-    private readonly List<string> _modeNames;
+    private readonly GroupsEditorState _state;
+    private readonly IReadOnlyList<string> _modeNames;
     private readonly ListBox _selector = new() { MinHeight = 330 };
     private readonly TextBox _name = new() { MinWidth = 300 };
     private readonly ComboBox _mode = new() { MinWidth = 300 };
@@ -22,7 +22,6 @@ internal sealed class GroupsDialog : ContentDialog
     private readonly Button _delete = new() { Content = "Удалить", MinWidth = 100 };
     private readonly Button _up = new() { Content = "↑", MinWidth = 48 };
     private readonly Button _down = new() { Content = "↓", MinWidth = 48 };
-    private int _current = -1;
     private bool _updating;
 
     internal List<ProfileGroup>? Result { get; private set; }
@@ -30,7 +29,7 @@ internal sealed class GroupsDialog : ContentDialog
     internal GroupsDialog(IReadOnlyList<ProfileGroup> groups, IReadOnlyList<CoolingProfile> profiles,
         IReadOnlyList<StaticPreset> presets)
     {
-        _copies = groups.Select(Clone).ToList();
+        _state = new GroupsEditorState(groups, profiles, presets);
         _modeNames = profiles.Select(profile => profile.Name)
             .Concat(presets.Select(preset => preset.Name)).ToList();
 
@@ -81,91 +80,90 @@ internal sealed class GroupsDialog : ContentDialog
         Content = new ScrollViewer { Content = columns, MaxHeight = 580 };
 
         foreach (var name in _modeNames) _mode.Items.Add(name);
-        foreach (var group in _copies) _selector.Items.Add(DisplayText(group));
+        foreach (var group in _state.Items) _selector.Items.Add(DisplayText(group));
         _selector.SelectionChanged += (_, _) =>
         {
             if (!_updating) ShowGroup(_selector.SelectedIndex);
         };
         PrimaryButtonClick += (_, _) => CommitAndValidate();
-        ShowGroup(_copies.Count > 0 ? 0 : -1);
+        ShowGroup(_state.Items.Count > 0 ? 0 : -1);
         if (_selector.Items.Count > 0) _selector.SelectedIndex = 0;
     }
 
     private void ShowGroup(int index)
     {
         CommitCurrent();
-        _current = index;
-        var valid = index >= 0 && index < _copies.Count;
+        _state.CurrentIndex = index;
+        LoadCurrent();
+    }
+
+    private void LoadCurrent()
+    {
+        var index = _state.CurrentIndex;
+        var group = _state.Current;
+        var valid = group is not null;
         _name.IsEnabled = _mode.IsEnabled = _programs.IsEnabled = valid;
         _delete.IsEnabled = valid;
         _up.IsEnabled = valid && index > 0;
-        _down.IsEnabled = valid && index < _copies.Count - 1;
-        if (!valid)
+        _down.IsEnabled = valid && index < _state.Items.Count - 1;
+        _updating = true;
+        if (group is null)
         {
-            _updating = true;
             _name.Text = "";
             _programs.Text = "";
             _mode.SelectedIndex = -1;
-            _updating = false;
-            return;
         }
-
-        _updating = true;
-        var group = _copies[index];
-        _name.Text = group.Name;
-        _mode.SelectedItem = group.ProfileName;
-        if (_mode.SelectedIndex < 0 && _mode.Items.Count > 0) _mode.SelectedIndex = 0;
-        _programs.Text = string.Join(Environment.NewLine, group.Programs ?? []);
+        else
+        {
+            _name.Text = group.Name;
+            _mode.SelectedItem = group.ProfileName;
+            if (_mode.SelectedIndex < 0 && _mode.Items.Count > 0) _mode.SelectedIndex = 0;
+            _programs.Text = string.Join(Environment.NewLine, group.Programs ?? []);
+        }
         _updating = false;
     }
 
     private void AddGroup()
     {
         CommitCurrent();
-        var group = new ProfileGroup
-        {
-            Name = UniqueName("Новая группа"),
-            ProfileName = _modeNames.FirstOrDefault() ?? "",
-            Programs = []
-        };
-        _copies.Add(group);
+        var group = _state.Add();
         _updating = true;
         _selector.Items.Add(DisplayText(group));
+        _selector.SelectedIndex = _state.CurrentIndex;
         _updating = false;
-        _selector.SelectedIndex = _copies.Count - 1;
+        LoadCurrent();
     }
 
     private void DeleteGroup()
     {
-        if (_current < 0 || _current >= _copies.Count) return;
-        var removed = _current;
-        _copies.RemoveAt(removed);
+        if (_state.Current is null) return;
+        var removed = _state.CurrentIndex;
+        _state.DeleteCurrent();
         _updating = true;
         _selector.Items.RemoveAt(removed);
+        _selector.SelectedIndex = _state.CurrentIndex;
         _updating = false;
-        _current = -1;
-        if (_copies.Count > 0) _selector.SelectedIndex = Math.Min(removed, _copies.Count - 1);
-        else ShowGroup(-1);
+        LoadCurrent();
     }
 
     private void MoveGroup(int delta)
     {
-        var index = _current;
-        var target = index + delta;
-        if (index < 0 || target < 0 || target >= _copies.Count) return;
+        if (_state.Current is null) return;
         CommitCurrent();
-        (_copies[index], _copies[target]) = (_copies[target], _copies[index]);
+        var previous = _state.CurrentIndex;
+        var target = _state.MoveCurrent(delta);
+        if (target == previous) return;
         _updating = true;
-        _selector.Items[index] = DisplayText(_copies[index]);
-        _selector.Items[target] = DisplayText(_copies[target]);
-        _updating = false;
+        _selector.Items[previous] = DisplayText(_state.Items[previous]);
+        _selector.Items[target] = DisplayText(_state.Items[target]);
         _selector.SelectedIndex = target;
+        _updating = false;
+        LoadCurrent();
     }
 
     private void CommitCurrent()
     {
-        if (_updating || _current < 0 || _current >= _copies.Count) return;
-        var group = _copies[_current];
+        if (_updating || _state.Current is not { } group) return;
         var name = _name.Text.Trim();
         if (name.Length > 0) group.Name = name;
         group.ProfileName = _mode.SelectedItem as string ?? _modeNames.FirstOrDefault() ?? "";
@@ -175,42 +173,14 @@ internal sealed class GroupsDialog : ContentDialog
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
         _updating = true;
-        _selector.Items[_current] = DisplayText(group);
+        _selector.Items[_state.CurrentIndex] = DisplayText(group);
         _updating = false;
     }
 
     private void CommitAndValidate()
     {
         CommitCurrent();
-        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        for (var index = 0; index < _copies.Count; index++)
-        {
-            var name = _copies[index].Name.Trim();
-            if (name.Length == 0) name = $"Группа {index + 1}";
-            if (!used.Add(name))
-            {
-                var suffix = 2;
-                string candidate;
-                do candidate = $"{name} ({suffix++})";
-                while (!used.Add(candidate));
-                name = candidate;
-            }
-            _copies[index].Name = name;
-            if (!_modeNames.Contains(_copies[index].ProfileName))
-                _copies[index].ProfileName = _modeNames.FirstOrDefault() ?? "";
-        }
-        Result = _copies.Select(Clone).ToList();
-    }
-
-    private string UniqueName(string baseName)
-    {
-        var names = new HashSet<string>(_copies.Select(group => group.Name), StringComparer.OrdinalIgnoreCase);
-        if (!names.Contains(baseName)) return baseName;
-        for (var number = 2; ; number++)
-        {
-            var candidate = $"{baseName} {number}";
-            if (!names.Contains(candidate)) return candidate;
-        }
+        Result = _state.Complete();
     }
 
     private static string DisplayText(ProfileGroup group) =>
@@ -221,11 +191,4 @@ internal sealed class GroupsDialog : ContentDialog
         panel.Children.Add(new TextBlock { Text = label, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
         panel.Children.Add(editor);
     }
-
-    private static ProfileGroup Clone(ProfileGroup source) => new()
-    {
-        Name = source.Name,
-        ProfileName = source.ProfileName,
-        Programs = new List<string>(source.Programs ?? [])
-    };
 }

@@ -89,8 +89,8 @@
                                     <TextBlock Text="Язык" Style="{StaticResource RowTitleStyle}" />
                                     <TextBlock Text="Язык меню приложения" Style="{StaticResource RowDescriptionStyle}" />
                                 </StackPanel>
-                                <ComboBox Grid.Column="1" x:Name="LanguageCombo" MinWidth="220"
-                                          VerticalAlignment="Center" SelectionChanged="LanguageCombo_SelectionChanged" />
+                                <ComboBox Grid.Column="1" x:Name="LanguageCombo" MinWidth="220" SelectedValuePath="Tag"
+                                          SelectedValue="{Binding Language, Mode=TwoWay}" VerticalAlignment="Center" />
                             </Grid>
                         </Border>
 
@@ -112,7 +112,7 @@
                                         <TextBlock Text="Записывать диагностические события в файл журнала" Style="{StaticResource RowDescriptionStyle}" />
                                     </StackPanel>
                                     <ToggleSwitch Grid.Column="1" x:Name="LoggingToggle" Style="{StaticResource CompactToggleStyle}"
-                                                  Toggled="LoggingToggle_Toggled" />
+                                                  IsOn="{Binding LoggingEnabled, Mode=TwoWay}" />
                                 </Grid>
                             </StackPanel>
                         </Border>
@@ -154,8 +154,8 @@
                                         <TextBlock Text="Режим работы" Style="{StaticResource RowTitleStyle}" />
                                         <TextBlock Text="Только трей, только виджет или оба варианта одновременно" Style="{StaticResource RowDescriptionStyle}" />
                                     </StackPanel>
-                                    <ComboBox Grid.Column="1" x:Name="DisplayModeCombo" MinWidth="260"
-                                              SelectionChanged="DisplayModeCombo_SelectionChanged" VerticalAlignment="Center">
+                                    <ComboBox Grid.Column="1" x:Name="DisplayModeCombo" MinWidth="260" SelectedValuePath="Tag"
+                                              SelectedValue="{Binding DisplayMode, Mode=TwoWay}" VerticalAlignment="Center">
                                         <ComboBoxItem Content="Только трей" Tag="Tray" />
                                         <ComboBoxItem Content="Только виджет" Tag="Widget" />
                                         <ComboBoxItem Content="Трей + виджет" Tag="TrayAndWidget" />
@@ -167,8 +167,8 @@
                                         <TextBlock Text="Вид виджета" Style="{StaticResource RowTitleStyle}" />
                                         <TextBlock Text="Полный список или компактная горизонтальная / вертикальная раскладка" Style="{StaticResource RowDescriptionStyle}" />
                                     </StackPanel>
-                                    <ComboBox Grid.Column="1" x:Name="WidgetStyleCombo" MinWidth="260"
-                                              SelectionChanged="WidgetStyleCombo_SelectionChanged" VerticalAlignment="Center">
+                                    <ComboBox Grid.Column="1" x:Name="WidgetStyleCombo" MinWidth="260" SelectedValuePath="Tag"
+                                              SelectedValue="{Binding WidgetStyle, Mode=TwoWay}" VerticalAlignment="Center">
                                         <ComboBoxItem Content="Полный" Tag="Full" />
                                         <ComboBoxItem Content="Компактный — горизонтально" Tag="CompactHorizontal" />
                                         <ComboBoxItem Content="Компактный — вертикально" Tag="CompactVertical" />
@@ -181,7 +181,7 @@
                                         <TextBlock Text="Если выключено, виджет ведёт себя как обычное содержимое рабочего стола" Style="{StaticResource RowDescriptionStyle}" />
                                     </StackPanel>
                                     <ToggleSwitch Grid.Column="1" x:Name="TopMostToggle" Style="{StaticResource CompactToggleStyle}"
-                                                  Toggled="TopMostToggle_Toggled" />
+                                                  IsOn="{Binding TopMost, Mode=TwoWay}" />
                                 </Grid>
                             </StackPanel>
                         </Border>
@@ -324,7 +324,8 @@
                                         <TextBlock Text="Выключить через выбранный интервал или задать своё число минут" Style="{StaticResource RowDescriptionStyle}" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                                        <ComboBox x:Name="ShutdownCombo" MinWidth="180" SelectionChanged="ShutdownCombo_SelectionChanged">
+                                        <ComboBox x:Name="ShutdownCombo" MinWidth="180" SelectedValuePath="Tag"
+                                                              SelectedValue="{Binding ShutdownMode, Mode=TwoWay}">
                                             <ComboBoxItem Content="Не выключать" Tag="0" />
                                             <ComboBoxItem Content="Через 30 минут" Tag="30" />
                                             <ComboBoxItem Content="Через 1 час" Tag="60" />
@@ -333,7 +334,7 @@
                                             <ComboBoxItem Content="Своё значение" Tag="Custom" />
                                         </ComboBox>
                                         <NumberBox x:Name="ShutdownMinutes" Width="130" Minimum="1" Maximum="1440"
-                                                   SpinButtonPlacementMode="Compact" ValueChanged="ShutdownMinutes_ValueChanged" />
+                                                   SpinButtonPlacementMode="Compact" Value="{Binding ShutdownMinutes, Mode=TwoWay}" />
                                     </StackPanel>
                                 </Grid>
                                 <Border Style="{StaticResource DividerStyle}" />
@@ -343,7 +344,8 @@
                                         <TextBlock Text="Стандартное поведение, ограниченное или бесконечное бодрствование" Style="{StaticResource RowDescriptionStyle}" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                                        <ComboBox x:Name="AwakeCombo" MinWidth="180" SelectionChanged="AwakeCombo_SelectionChanged">
+                                        <ComboBox x:Name="AwakeCombo" MinWidth="180" SelectedValuePath="Tag"
+                                                              SelectedValue="{Binding AwakeMode, Mode=TwoWay}">
                                             <ComboBoxItem Content="Стандартное" Tag="Default" />
                                             <ComboBoxItem Content="30 минут" Tag="M30" />
                                             <ComboBoxItem Content="1 час" Tag="M60" />
@@ -352,7 +354,7 @@
                                             <ComboBoxItem Content="Своё значение" Tag="Custom" />
                                         </ComboBox>
                                         <NumberBox x:Name="AwakeMinutes" Width="130" Minimum="1" Maximum="1440"
-                                                   SpinButtonPlacementMode="Compact" ValueChanged="AwakeMinutes_ValueChanged" />
+                                                   SpinButtonPlacementMode="Compact" Value="{Binding AwakeMinutes, Mode=TwoWay}" />
                                     </StackPanel>
                                 </Grid>
                             </StackPanel>
@@ -367,7 +369,7 @@
                                         <TextBlock Text="Температура любого датчика должна непрерывно держаться выше порога" Style="{StaticResource RowDescriptionStyle}" />
                                     </StackPanel>
                                     <ToggleSwitch Grid.Column="1" x:Name="OverheatToggle" Style="{StaticResource CompactToggleStyle}"
-                                                  Toggled="Overheat_Changed" />
+                                                  IsOn="{Binding OverheatEnabled, Mode=TwoWay}" />
                                 </Grid>
                                 <Border Style="{StaticResource DividerStyle}" />
                                 <Grid MinHeight="82" Padding="18,12" ColumnDefinitions="*,Auto">
@@ -377,9 +379,9 @@
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                                         <NumberBox x:Name="OverheatTemp" Width="130" Minimum="50" Maximum="115"
-                                                   SpinButtonPlacementMode="Compact" ValueChanged="Overheat_Changed" />
+                                                   SpinButtonPlacementMode="Compact" Value="{Binding OverheatTemp, Mode=TwoWay}" />
                                         <NumberBox x:Name="OverheatMinutes" Width="130" Minimum="1" Maximum="60"
-                                                   SpinButtonPlacementMode="Compact" ValueChanged="Overheat_Changed" />
+                                                   SpinButtonPlacementMode="Compact" Value="{Binding OverheatMinutes, Mode=TwoWay}" />
                                     </StackPanel>
                                 </Grid>
                             </StackPanel>
@@ -397,7 +399,7 @@
                                         <TextBlock Text="Если выключено, используется сплошной цвет системной темы" Style="{StaticResource RowDescriptionStyle}" />
                                     </StackPanel>
                                     <ToggleSwitch Grid.Column="1" x:Name="AcrylicToggle" Style="{StaticResource CompactToggleStyle}"
-                                                  Toggled="AcrylicToggle_Toggled" />
+                                                  IsOn="{Binding Transparency, Mode=TwoWay}" />
                                 </Grid>
                                 <Border Style="{StaticResource DividerStyle}" />
                                 <Grid MinHeight="82" Padding="18,12" ColumnDefinitions="*,Auto">
@@ -405,8 +407,8 @@
                                         <TextBlock Text="Акцентный цвет" Style="{StaticResource RowTitleStyle}" />
                                         <TextBlock Text="Цвет выделения и переключателей; системная тема выбирается автоматически" Style="{StaticResource RowDescriptionStyle}" />
                                     </StackPanel>
-                                    <ComboBox Grid.Column="1" x:Name="AccentCombo" MinWidth="220"
-                                              SelectionChanged="AccentCombo_SelectionChanged" VerticalAlignment="Center">
+                                    <ComboBox Grid.Column="1" x:Name="AccentCombo" MinWidth="220" SelectedValuePath="Tag"
+                                              SelectedValue="{Binding Accent, Mode=TwoWay}" VerticalAlignment="Center">
                                         <ComboBoxItem Content="Системный" Tag="" />
                                         <ComboBoxItem Content="Оранжевый" Tag="#F59E42" />
                                         <ComboBoxItem Content="Голубой" Tag="#29B6F6" />

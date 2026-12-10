@@ -13,6 +13,7 @@ namespace AntiHeatGuard.WinUI;
 public sealed partial class MainWindow : Window
 {
     private readonly App _app;
+    private readonly SettingsPagesViewModel _pages;
     private readonly IntPtr _hwnd;
     private bool _loading = true;
 
@@ -20,6 +21,19 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         _app = (App)Application.Current;
+        _pages = new SettingsPagesViewModel(_app.Settings, new SettingsActions(
+            _app.ChangeLanguage, _app.SetLogging, _app.SetDisplayMode, _app.SetWidgetStyle,
+            _app.SetTopMost, _app.SetShutdownTimer, _app.SetKeepAwake, _app.SetOverheat,
+            _app.SetTransparency, _app.SetAccentTint));
+        GeneralPage.DataContext = _pages.General;
+        WidgetPage.DataContext = _pages.Widget;
+        PowerPage.DataContext = _pages.Power;
+        AppearancePage.DataContext = _pages.Appearance;
+        _pages.Power.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName is nameof(PowerSettingsViewModel.IsShutdownCustom)
+                or nameof(PowerSettingsViewModel.IsAwakeCustom)) UpdatePowerEditors();
+        };
         _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         ConfigureWindow();
         ReloadSettings();
@@ -51,22 +65,10 @@ public sealed partial class MainWindow : Window
         _loading = true;
         var settings = _app.Settings;
 
+        _pages.Load(settings);
         LanguageCombo.Items.Clear();
         foreach (var (code, name) in Strings.Available())
             LanguageCombo.Items.Add(new ComboBoxItem { Content = name, Tag = code });
-        SelectByTag(LanguageCombo, settings.Language);
-
-        LoggingToggle.IsOn = settings.LoggingEnabled;
-        SelectByTag(DisplayModeCombo, settings.Mode);
-        SelectByTag(WidgetStyleCombo, settings.WidgetStyle switch
-        {
-            "CompactH" => "CompactHorizontal",
-            "CompactV" => "CompactVertical",
-            var style => style
-        });
-        TopMostToggle.IsOn = settings.WidgetTopMost;
-        AcrylicToggle.IsOn = settings.UiTransparency;
-        SelectByTag(AccentCombo, settings.UiAccent);
 
         SensorsItems.ItemsSource = _app.Sensors.Readings;
         FansItems.ItemsSource = _app.Fans.Readings;
@@ -84,22 +86,6 @@ public sealed partial class MainWindow : Window
         LoadFanModes();
         LoadGroups();
 
-        var shutdownMinutes = settings.Power.ShutdownAt is { } shutdownAt
-            ? Math.Max(1, (int)Math.Round((shutdownAt - DateTime.Now).TotalMinutes)) : 45;
-        ShutdownMinutes.Value = shutdownMinutes;
-        SelectByTag(ShutdownCombo, shutdownMinutes is 30 or 60 or 120 or 180
-            ? shutdownMinutes.ToString() : settings.Power.ShutdownAt is null ? "0" : "Custom");
-
-        var awakeCustom = settings.Power.KeepAwake is ['M', .. var digits]
-            && int.TryParse(digits, out var parsed) ? parsed : 45;
-        AwakeMinutes.Value = awakeCustom;
-        var awakeTag = settings.Power.KeepAwake is "Default" or "Indefinite" or "M30" or "M60" or "M120"
-            ? settings.Power.KeepAwake : "Custom";
-        SelectByTag(AwakeCombo, awakeTag);
-
-        OverheatToggle.IsOn = settings.Power.OverheatProtection;
-        OverheatTemp.Value = settings.Power.OverheatTemp;
-        OverheatMinutes.Value = settings.Power.OverheatSeconds / 60.0;
         UpdatePowerEditors();
         _loading = false;
     }
@@ -165,11 +151,6 @@ public sealed partial class MainWindow : Window
             foreach (var key in keys) RootGrid.Resources.Remove(key);
     }
 
-    private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_loading && SelectedTag(LanguageCombo) is { } code) _app.ChangeLanguage(code);
-    }
-
     private async Task LoadAutostartAsync()
     {
         try
@@ -198,26 +179,6 @@ public sealed partial class MainWindow : Window
         await ShowMessage("Автозапуск", error);
     }
 
-    private void LoggingToggle_Toggled(object sender, RoutedEventArgs e)
-    {
-        if (!_loading) _app.SetLogging(LoggingToggle.IsOn);
-    }
-
-    private void DisplayModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_loading && SelectedTag(DisplayModeCombo) is { } mode) _app.SetDisplayMode(mode);
-    }
-
-    private void WidgetStyleCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_loading && SelectedTag(WidgetStyleCombo) is { } style) _app.SetWidgetStyle(style);
-    }
-
-    private void TopMostToggle_Toggled(object sender, RoutedEventArgs e)
-    {
-        if (!_loading) _app.SetTopMost(TopMostToggle.IsOn);
-    }
-
     private void Sensor_Toggled(object sender, RoutedEventArgs e)
     {
         if (!_loading && sender is FrameworkElement { DataContext: SensorReading reading })
@@ -241,59 +202,10 @@ public sealed partial class MainWindow : Window
         if (!_loading && FanModeCombo.SelectedItem is ModeChoice choice) _app.SelectFanMode(choice.Name);
     }
 
-    private void ShutdownCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        UpdatePowerEditors();
-        if (_loading || SelectedTag(ShutdownCombo) is not { } tag) return;
-        if (tag == "Custom") _app.SetShutdownTimer((int)ShutdownMinutes.Value);
-        else if (int.TryParse(tag, out var minutes)) _app.SetShutdownTimer(minutes);
-    }
-
-    private void ShutdownMinutes_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
-    {
-        if (!_loading && SelectedTag(ShutdownCombo) == "Custom" && !double.IsNaN(sender.Value))
-            _app.SetShutdownTimer((int)sender.Value);
-    }
-
-    private void AwakeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        UpdatePowerEditors();
-        if (_loading || SelectedTag(AwakeCombo) is not { } tag) return;
-        if (tag == "Custom" && !double.IsNaN(AwakeMinutes.Value))
-            _app.SetKeepAwake($"M{(int)AwakeMinutes.Value}");
-        else if (tag != "Custom") _app.SetKeepAwake(tag);
-    }
-
-    private void AwakeMinutes_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
-    {
-        if (!_loading && SelectedTag(AwakeCombo) == "Custom" && !double.IsNaN(sender.Value))
-            _app.SetKeepAwake($"M{(int)sender.Value}");
-    }
-
     private void UpdatePowerEditors()
     {
-        ShutdownMinutes.Visibility = SelectedTag(ShutdownCombo) == "Custom" ? Visibility.Visible : Visibility.Collapsed;
-        AwakeMinutes.Visibility = SelectedTag(AwakeCombo) == "Custom" ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void Overheat_Changed(object sender, RoutedEventArgs e) => ApplyOverheat();
-
-    private void Overheat_Changed(NumberBox sender, NumberBoxValueChangedEventArgs args) => ApplyOverheat();
-
-    private void ApplyOverheat()
-    {
-        if (_loading || double.IsNaN(OverheatTemp.Value) || double.IsNaN(OverheatMinutes.Value)) return;
-        _app.SetOverheat(OverheatToggle.IsOn, (float)OverheatTemp.Value, (int)OverheatMinutes.Value * 60);
-    }
-
-    private void AcrylicToggle_Toggled(object sender, RoutedEventArgs e)
-    {
-        if (!_loading) _app.SetTransparency(AcrylicToggle.IsOn);
-    }
-
-    private void AccentCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_loading && SelectedTag(AccentCombo) is { } accent) _app.SetAccentTint(accent);
+        ShutdownMinutes.Visibility = _pages.Power.IsShutdownCustom ? Visibility.Visible : Visibility.Collapsed;
+        AwakeMinutes.Visibility = _pages.Power.IsAwakeCustom ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async void EditProfiles_Click(object sender, RoutedEventArgs e)
@@ -395,15 +307,6 @@ public sealed partial class MainWindow : Window
             CloseButtonText = "OK"
         };
         await dialog.ShowAsync();
-    }
-
-    private static string? SelectedTag(ComboBox combo) =>
-        (combo.SelectedItem as ComboBoxItem)?.Tag as string;
-
-    private static void SelectByTag(ComboBox combo, string? tag)
-    {
-        combo.SelectedItem = combo.Items.OfType<ComboBoxItem>()
-            .FirstOrDefault(item => Equals(item.Tag as string, tag)) ?? combo.Items.OfType<ComboBoxItem>().FirstOrDefault();
     }
 
     private static bool TryParseColor(string hex, out Windows.UI.Color color)
