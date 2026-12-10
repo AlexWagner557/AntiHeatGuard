@@ -6,29 +6,36 @@ using System.Runtime.InteropServices;
 namespace AntiHeatGuard.WinUI;
 
 /// <summary>Таймер выключения, бодрствование и защита от перегрева на UI-потоке.</summary>
-internal sealed class PowerService : IDisposable
+internal interface IPowerService : IDisposable
+{
+    event Action? Expired;
+    void Configure(PowerSettings settings);
+    void Start();
+}
+
+internal sealed class PowerService : IPowerService
 {
     private const uint EsContinuous = 0x80000000;
     private const uint EsSystemRequired = 0x00000001;
     private const uint EsDisplayRequired = 0x00000002;
 
-    private readonly Action<string> _log;
-    private readonly Func<IReadOnlyList<SensorReading>> _readings;
+    private readonly IDiagnosticLog _log;
+    private readonly IReadOnlyList<SensorReading> _readings;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(15) };
     private readonly OverheatWatch _overheat = new();
     private PowerSettings _settings = new();
     private bool _shutdownIssued;
 
-    internal event Action? Expired;
+    public event Action? Expired;
 
-    internal PowerService(Action<string> log, Func<IReadOnlyList<SensorReading>> readings)
+    public PowerService(IDiagnosticLog log, IReadOnlyList<SensorReading> readings)
     {
         _log = log;
         _readings = readings;
         _timer.Tick += (_, _) => Tick();
     }
 
-    internal void Configure(PowerSettings settings)
+    public void Configure(PowerSettings settings)
     {
         var now = DateTime.Now;
         if (settings.ShutdownAt is { } shutdownAt && shutdownAt <= now)
@@ -44,7 +51,7 @@ internal sealed class PowerService : IDisposable
         ApplyExecutionState();
     }
 
-    internal void Start() => _timer.Start();
+    public void Start() => _timer.Start();
 
     public void Dispose()
     {
@@ -69,13 +76,13 @@ internal sealed class PowerService : IDisposable
             _settings.KeepAwake = "Default";
             _settings.KeepAwakeUntil = null;
             ApplyExecutionState();
-            _log("Бодрствование завершено — стандартное поведение питания");
+            _log.Write("Бодрствование завершено — стандартное поведение питания");
             Expired?.Invoke();
         }
 
         if (_settings.OverheatProtection && !_shutdownIssued)
         {
-            var hot = _readings().Any(reading =>
+            var hot = _readings.Any(reading =>
                 reading.Temperature is { } temperature && temperature >= _settings.OverheatTemp);
             if (_overheat.Update(now, hot, TimeSpan.FromSeconds(_settings.OverheatSeconds)))
                 IssueShutdown($"перегрев: ≥ {_settings.OverheatTemp:F0}° держалась " +
@@ -97,7 +104,7 @@ internal sealed class PowerService : IDisposable
     private void IssueShutdown(string reason)
     {
         _shutdownIssued = true;
-        _log($"Выключение ПК: {reason}. Отмена в течение 60 секунд: shutdown /a");
+        _log.Write($"Выключение ПК: {reason}. Отмена в течение 60 секунд: shutdown /a");
         try
         {
             Process.Start(new ProcessStartInfo("shutdown.exe", "/s /f /t 60")
@@ -108,7 +115,7 @@ internal sealed class PowerService : IDisposable
         }
         catch (Exception error)
         {
-            _log($"Команда выключения не запустилась: {error.Message}");
+            _log.Write($"Команда выключения не запустилась: {error.Message}");
         }
     }
 

@@ -3,7 +3,14 @@ using System.Text.Json;
 
 namespace SysTempControl;
 
-internal sealed class SettingsStore(string path)
+internal interface ISettingsStore
+{
+    Task<AppSettings> LoadAsync();
+    void QueueSave(AppSettings settings);
+    Task FlushAsync();
+}
+
+internal sealed class SettingsStore(string path) : ISettingsStore
 {
     internal static SettingsStore Default { get; } = new(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -15,7 +22,7 @@ internal sealed class SettingsStore(string path)
     private bool _writing;
     private Task _writer = Task.CompletedTask;
 
-    internal async Task<AppSettings> LoadAsync()
+    public async Task<AppSettings> LoadAsync()
     {
         AppSettings settings;
         try
@@ -41,7 +48,7 @@ internal sealed class SettingsStore(string path)
         return settings;
     }
 
-    internal void QueueSave(AppSettings settings)
+    public void QueueSave(AppSettings settings)
     {
         // Снимаем копию на UI-потоке: пользователь может изменить Settings до начала записи.
         var json = JsonSerializer.Serialize(settings, JsonOptions);
@@ -54,7 +61,7 @@ internal sealed class SettingsStore(string path)
         }
     }
 
-    internal Task FlushAsync()
+    public Task FlushAsync()
     {
         lock (_gate)
             return _writer;

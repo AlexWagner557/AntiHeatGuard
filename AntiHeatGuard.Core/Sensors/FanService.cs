@@ -1,7 +1,7 @@
 namespace SysTempControl;
 
 /// <summary>Координирует источники вентиляторов, фоновый опрос и атомарные снимки.</summary>
-internal sealed class FanService : IReadingSnapshotSource, IFanControlService
+internal sealed class FanService : IFanService
 {
     private readonly FanHardwareSource? _lhm;
     private readonly MsiFanSource _msi;
@@ -10,7 +10,7 @@ internal sealed class FanService : IReadingSnapshotSource, IFanControlService
     private readonly SensorPollLoop _pollLoop;
     private readonly FanReading[] _readings;
 
-    internal IReadOnlyList<FanReading> Readings { get; }
+    public IReadOnlyList<FanReading> Readings { get; }
     internal event Action? FansChanged;
 
     event Action? IReadingSnapshotSource.Changed
@@ -53,28 +53,22 @@ internal sealed class FanService : IReadingSnapshotSource, IFanControlService
         }
     }
 
-    internal void StartPolling(int intervalMs = 2000)
+    public void StartPolling(int intervalMs = 2000)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(intervalMs);
         if (_readings.Length > 0) _pollLoop.Start(intervalMs);
     }
 
-    internal void Configure(IReadOnlyList<FanRule> rules, Func<string, float?> temperatureOf) =>
+    public void Configure(IReadOnlyList<FanRule> rules, Func<string, float?> temperatureOf) =>
         _control.Configure(rules, temperatureOf);
 
-    internal void SetStaticSpeeds(IReadOnlyDictionary<string, int>? speeds) =>
+    public void SetStaticSpeeds(IReadOnlyDictionary<string, int>? speeds) =>
         _control.SetStaticSpeeds(speeds);
 
-    IReadOnlyList<FanReading> IFanControlService.Readings => Readings;
-    void IFanControlService.Configure(IReadOnlyList<FanRule> rules, Func<string, float?> temperatureOf) =>
-        Configure(rules, temperatureOf);
-    void IFanControlService.SetStaticSpeeds(IReadOnlyDictionary<string, int>? speeds) => SetStaticSpeeds(speeds);
-
     // Вызывается только на UI-потоке. Worker не изменяет FanReading.
-    internal bool ApplyLatest() => _snapshots.ApplyTo(_readings);
-    bool IReadingSnapshotSource.ApplyLatest() => ApplyLatest();
+    public bool ApplyLatest() => _snapshots.ApplyTo(_readings);
 
-    internal Task StopAsync() => _pollLoop.StopAsync();
+    public Task StopAsync() => _pollLoop.StopAsync();
 
     private void Update()
     {

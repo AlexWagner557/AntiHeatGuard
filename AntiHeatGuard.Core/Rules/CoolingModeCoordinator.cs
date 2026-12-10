@@ -1,40 +1,53 @@
 namespace SysTempControl;
 
-/// <summary>Выбирает и применяет режимы охлаждения, не зная об окнах и трее.</summary>
-internal sealed class CoolingModeCoordinator
+internal interface ICoolingModeCoordinator
+{
+    string? AppliedMode { get; }
+    void Initialize();
+    string ManualModeName();
+    void ConfigureRules();
+    void SelectFanMode(string name, string? groupMatch);
+    void UpdateProfiles(IReadOnlyList<CoolingProfile> profiles, string? groupMatch);
+    void UpdateStaticPresets(IReadOnlyList<StaticPreset> presets, string? groupMatch);
+    void UpdateGroups(IReadOnlyList<ProfileGroup> groups);
+    void ApplyDesiredMode(string? groupMatch, bool force = false);
+}
+
+/// <summary>Доменный сервис режимов охлаждения, не знающий об окнах и трее.</summary>
+internal sealed class CoolingModeCoordinator : ICoolingModeCoordinator
 {
     private readonly AppSettings _settings;
     private readonly IReadOnlyList<SensorReading> _sensors;
     private readonly IFanControlService _fans;
-    private readonly Action _save;
-    private readonly Action<string> _log;
+    private readonly ISettingsStore _store;
+    private readonly IDiagnosticLog _log;
 
-    internal CoolingModeCoordinator(AppSettings settings, IReadOnlyList<SensorReading> sensors,
-        IFanControlService fans, Action save, Action<string> log)
+    public CoolingModeCoordinator(AppSettings settings, IReadOnlyList<SensorReading> sensors,
+        IFanControlService fans, ISettingsStore store, IDiagnosticLog log)
     {
         _settings = settings;
         _sensors = sensors;
         _fans = fans;
-        _save = save;
+        _store = store;
         _log = log;
     }
 
-    internal string? AppliedMode { get; private set; }
+    public string? AppliedMode { get; private set; }
 
-    internal void Initialize()
+    public void Initialize()
     {
         EnsureDefaultRules();
-        if (StaticLibrary.EnsureFans(_settings.StaticPresets, ControllableFans())) _save();
+        if (StaticLibrary.EnsureFans(_settings.StaticPresets, ControllableFans())) _store.QueueSave(_settings);
         NormalizeProfileGroups();
         ApplyFanMode(ManualModeName(), manual: true);
     }
 
-    internal string ManualModeName() =>
+    public string ManualModeName() =>
         _settings.ActiveStaticPreset is { Length: > 0 } name ? name : _settings.ActiveProfile;
 
-    internal void ConfigureRules() => _fans.Configure(_settings.FanRules, TemperatureOf);
+    public void ConfigureRules() => _fans.Configure(_settings.FanRules, TemperatureOf);
 
-    internal void SelectFanMode(string name, string? groupMatch)
+    public void SelectFanMode(string name, string? groupMatch)
     {
         if (ProfileLibrary.Find(_settings.Profiles, name) is null
             && StaticLibrary.Find(_settings.StaticPresets, name) is null) return;
@@ -43,12 +56,12 @@ internal sealed class CoolingModeCoordinator
         else
         {
             RememberManualMode(name);
-            _save();
-            _log($"Режим «{name}» запомнен, сейчас действует авторежим по группе программ");
+            _store.QueueSave(_settings);
+            _log.Write($"Режим «{name}» запомнен, сейчас действует авторежим по группе программ");
         }
     }
 
-    internal void UpdateProfiles(IReadOnlyList<CoolingProfile> profiles, string? groupMatch)
+    public void UpdateProfiles(IReadOnlyList<CoolingProfile> profiles, string? groupMatch)
     {
         _settings.Profiles.Clear();
         _settings.Profiles.AddRange(profiles);
@@ -57,7 +70,7 @@ internal sealed class CoolingModeCoordinator
         if (groupMatch is null)
         {
             var manual = ManualModeName();
-            if (IsStaticMode(manual)) _save();
+            if (IsStaticMode(manual)) _store.QueueSave(_settings);
             else
             {
                 var profile = ProfileLibrary.Find(_settings.Profiles, manual)
@@ -68,25 +81,25 @@ internal sealed class CoolingModeCoordinator
         else ApplyDesiredMode(groupMatch, force: true);
     }
 
-    internal void UpdateStaticPresets(IReadOnlyList<StaticPreset> presets, string? groupMatch)
+    public void UpdateStaticPresets(IReadOnlyList<StaticPreset> presets, string? groupMatch)
     {
         _settings.StaticPresets.Clear();
         _settings.StaticPresets.AddRange(presets);
         NormalizeProfileGroups();
-        _save();
+        _store.QueueSave(_settings);
         if (AppliedMode is { Length: > 0 } name && IsStaticMode(name))
             ApplyFanMode(name, manual: groupMatch is null);
     }
 
-    internal void UpdateGroups(IReadOnlyList<ProfileGroup> groups)
+    public void UpdateGroups(IReadOnlyList<ProfileGroup> groups)
     {
         _settings.ProfileGroups.Clear();
         _settings.ProfileGroups.AddRange(groups);
         NormalizeProfileGroups();
-        _save();
+        _store.QueueSave(_settings);
     }
 
-    internal void ApplyDesiredMode(string? groupMatch, bool force = false)
+    public void ApplyDesiredMode(string? groupMatch, bool force = false)
     {
         var desired = groupMatch ?? ManualModeName();
         if (!force && desired == AppliedMode) return;
@@ -109,9 +122,9 @@ internal sealed class CoolingModeCoordinator
         {
             if (manual) _settings.ActiveStaticPreset = name;
             var speeds = StaticLibrary.SpeedsOf(preset, ControllableFans());
-            _save();
+            _store.QueueSave(_settings);
             _fans.SetStaticSpeeds(speeds);
-            _log($"Режим вентиляторов: {name} (фикс.)");
+            _log.Write($"Режим вентиляторов: {name} (фикс.)");
             return;
         }
 
@@ -121,10 +134,10 @@ internal sealed class CoolingModeCoordinator
             _settings.ActiveStaticPreset = "";
         }
         ProfileLibrary.Apply(profile!, _settings.FanRules);
-        _save();
+        _store.QueueSave(_settings);
         _fans.SetStaticSpeeds(null);
         ConfigureRules();
-        _log($"Режим вентиляторов: {name}");
+        _log.Write($"Режим вентиляторов: {name}");
     }
 
     private void EnsureDefaultRules()
@@ -151,7 +164,7 @@ internal sealed class CoolingModeCoordinator
             });
             changed = true;
         }
-        if (changed) _save();
+        if (changed) _store.QueueSave(_settings);
     }
 
     private FanReading[] ControllableFans() => _fans.Readings.Where(fan => fan.Controllable).ToArray();

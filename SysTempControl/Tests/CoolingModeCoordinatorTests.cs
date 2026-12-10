@@ -7,7 +7,7 @@ public sealed class CoolingModeCoordinatorTests
     {
         var settings = Settings();
         var fans = new FakeFanService();
-        var coordinator = new CoolingModeCoordinator(settings, [], fans, () => { }, _ => { });
+        var coordinator = Coordinator(settings, fans);
         coordinator.Initialize();
         coordinator.SelectFanMode(ProfileLibrary.Aggressive, groupMatch: null);
 
@@ -25,7 +25,7 @@ public sealed class CoolingModeCoordinatorTests
     {
         var settings = Settings();
         var fans = new FakeFanService();
-        var coordinator = new CoolingModeCoordinator(settings, [], fans, () => { }, _ => { });
+        var coordinator = Coordinator(settings, fans);
         coordinator.Initialize();
         var preset = settings.StaticPresets[0];
 
@@ -40,7 +40,7 @@ public sealed class CoolingModeCoordinatorTests
     public void GroupsAreNormalizedWithoutUi()
     {
         var settings = Settings();
-        var coordinator = new CoolingModeCoordinator(settings, [], new FakeFanService(), () => { }, _ => { });
+        var coordinator = Coordinator(settings, new FakeFanService());
         coordinator.Initialize();
         coordinator.UpdateGroups(
         [
@@ -59,6 +59,23 @@ public sealed class CoolingModeCoordinatorTests
         var settings = new AppSettings();
         SettingsNormalization.Apply(settings);
         return settings;
+    }
+
+    private static CoolingModeCoordinator Coordinator(AppSettings settings, IFanControlService fans) =>
+        new(settings, [], fans, new FakeSettingsStore(), new FakeDiagnosticLog());
+
+    private sealed class FakeSettingsStore : ISettingsStore
+    {
+        public Task<AppSettings> LoadAsync() => Task.FromResult(new AppSettings());
+        public void QueueSave(AppSettings settings) { }
+        public Task FlushAsync() => Task.CompletedTask;
+    }
+
+    private sealed class FakeDiagnosticLog : IDiagnosticLog
+    {
+        public void SetEnabled(bool enabled) { }
+        public void Write(string line) { }
+        public Task StopAsync() => Task.CompletedTask;
     }
 
     private sealed class FakeFanService : IFanControlService

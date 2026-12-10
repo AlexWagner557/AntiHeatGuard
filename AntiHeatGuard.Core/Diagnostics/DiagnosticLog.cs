@@ -3,7 +3,14 @@ using System.Threading.Channels;
 
 namespace SysTempControl;
 
-internal sealed class DiagnosticLog(string path)
+internal interface IDiagnosticLog
+{
+    void SetEnabled(bool enabled);
+    void Write(string line);
+    Task StopAsync();
+}
+
+internal sealed class DiagnosticLog(string path) : IDiagnosticLog
 {
     private readonly object _gate = new();
     private readonly Channel<string?> _lines = Channel.CreateBounded<string?>(new BoundedChannelOptions(64)
@@ -16,7 +23,7 @@ internal sealed class DiagnosticLog(string path)
 
     internal bool Enabled => _enabled;
 
-    internal void SetEnabled(bool enabled)
+    public void SetEnabled(bool enabled)
     {
         lock (_gate)
         {
@@ -29,7 +36,7 @@ internal sealed class DiagnosticLog(string path)
         }
     }
 
-    internal void Write(string line)
+    public void Write(string line)
     {
         if (!_enabled) return;
         lock (_gate)
@@ -39,7 +46,7 @@ internal sealed class DiagnosticLog(string path)
         }
     }
 
-    internal Task StopAsync()
+    public Task StopAsync()
     {
         lock (_gate)
         {

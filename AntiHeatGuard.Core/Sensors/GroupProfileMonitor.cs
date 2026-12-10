@@ -7,7 +7,16 @@ namespace SysTempControl;
 /// Следит за списком запущенных процессов и сообщает, какой режим охлаждения
 /// выбран группами программ. Все пересчёты выполняет один последовательный worker.
 /// </summary>
-internal sealed class GroupProfileMonitor : IDisposable
+internal interface IGroupProfileMonitor : IDisposable
+{
+    event Action? MatchChanged;
+    string? CurrentMatch { get; }
+    void Configure(IReadOnlyList<ProfileGroup> groups);
+    void StartPolling(int intervalMs);
+    Task StopAsync();
+}
+
+internal sealed class GroupProfileMonitor : IGroupProfileMonitor
 {
     private readonly object _gate = new();
     private readonly Action<string> _log;
@@ -23,6 +32,8 @@ internal sealed class GroupProfileMonitor : IDisposable
     private System.Threading.Timer? _timer;
     private string? _match;
 
+    public GroupProfileMonitor(IDiagnosticLog log) : this(log.Write, null) { }
+
     internal GroupProfileMonitor(Action<string> log, Func<ISet<string>>? processNames = null)
     {
         _log = log;
@@ -31,10 +42,10 @@ internal sealed class GroupProfileMonitor : IDisposable
     }
 
     /// <summary>Срабатывает, когда совпадение сменилось (появилось, изменилось или пропало).</summary>
-    internal event Action? MatchChanged;
+    public event Action? MatchChanged;
 
     /// <summary>Профиль первой совпавшей группы либо null, если ничего не запущено.</summary>
-    internal string? CurrentMatch
+    public string? CurrentMatch
     {
         get
         {
@@ -42,17 +53,17 @@ internal sealed class GroupProfileMonitor : IDisposable
         }
     }
 
-    internal void Configure(IReadOnlyList<ProfileGroup> groups)
+    public void Configure(IReadOnlyList<ProfileGroup> groups)
     {
         lock (_gate) _groups = groups;
         RequestEvaluation();
     }
 
-    internal void StartPolling(int intervalMs) =>
+    public void StartPolling(int intervalMs) =>
         _timer = new System.Threading.Timer(_ => RequestEvaluation(), null, intervalMs, intervalMs);
 
     /// <summary>Прекращает новые запросы и ждёт завершения уже начатого сканирования.</summary>
-    internal Task StopAsync()
+    public Task StopAsync()
     {
         Dispose();
         return _worker;

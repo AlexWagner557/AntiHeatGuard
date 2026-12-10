@@ -5,19 +5,19 @@ namespace AntiHeatGuard.WinUI;
 /// <summary>Создание, скрытие и закрытие виджета отделены от composition root приложения.</summary>
 internal sealed class WidgetLifecycleController
 {
-    private readonly Func<AppSettings> _settings;
+    private readonly AppSettings _settings;
     private readonly IReadOnlyList<SensorReading> _sensors;
     private readonly IReadOnlyList<FanReading> _fans;
-    private readonly Action _savePosition;
+    private readonly ISettingsStore _store;
     private WidgetWindow? _widget;
 
-    internal WidgetLifecycleController(Func<AppSettings> settings, IReadOnlyList<SensorReading> sensors,
-        IReadOnlyList<FanReading> fans, Action savePosition)
+    public WidgetLifecycleController(AppSettings settings, IReadOnlyList<SensorReading> sensors,
+        IReadOnlyList<FanReading> fans, ISettingsStore store)
     {
         _settings = settings;
         _sensors = sensors;
         _fans = fans;
-        _savePosition = savePosition;
+        _store = store;
     }
 
     internal void SetMode(string mode)
@@ -26,7 +26,7 @@ internal sealed class WidgetLifecycleController
         else Show();
     }
 
-    internal void ApplySettings() => _widget?.ApplySettings(_settings());
+    internal void ApplySettings() => _widget?.ApplySettings(_settings);
 
     internal void CloseForExit() => _widget?.CloseForExit();
 
@@ -35,11 +35,13 @@ internal sealed class WidgetLifecycleController
         if (_widget is null)
         {
             _widget = new WidgetWindow(_sensors, _fans);
-            _widget.PositionChanged += _savePosition;
+            _widget.PositionChanged += SavePosition;
             _widget.CloseRequested += () => _widget?.HideWidget();
             _widget.Closed += (_, _) => _widget = null;
-            _widget.ApplySettings(_settings());
+            _widget.ApplySettings(_settings);
         }
         _widget.ShowWidget();
     }
+
+    private void SavePosition() => _store.QueueSave(_settings);
 }

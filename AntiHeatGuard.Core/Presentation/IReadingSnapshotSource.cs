@@ -6,3 +6,11 @@ internal interface IReadingSnapshotSource
     event Action? Changed;
     bool ApplyLatest();
 }
+
+/// <summary>Порт службы температур: observable-модели, опрос и остановка.</summary>
+internal interface ISensorService : IReadingSnapshotSource
+{
+    IReadOnlyList<SensorReading> Readings { get; }
+    void StartPolling(int intervalMs = 2000);
+    Task StopAsync();
+}

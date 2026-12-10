@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using SysTempControl;
@@ -8,21 +9,22 @@ namespace AntiHeatGuard.WinUI;
 /// <summary>Composition root: создаёт сервисы и связывает их с окнами приложения.</summary>
 public partial class App : Application
 {
-    internal SensorService Sensors { get; private set; } = null!;
-    internal FanService Fans { get; private set; } = null!;
-    internal AppSettings Settings { get; private set; } = new();
+    internal ISensorService Sensors { get; private set; } = null!;
+    internal IFanService Fans { get; private set; } = null!;
+    internal AppSettings Settings { get; private set; } = null!;
     internal string? AppliedMode => _cooling?.AppliedMode;
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
-    private readonly SettingsStore _store = SettingsStore.Default;
-    private readonly DiagnosticLog _log = new(Path.Combine(AppContext.BaseDirectory, "AntiHeatGuard.log"));
-    private Strings _strings = Strings.Load(Strings.DefaultCode);
+    private ServiceProvider _services = null!;
+    private ISettingsStore _store = null!;
+    private IDiagnosticLog _log = null!;
+    private Strings _strings = null!;
     private ReadingUpdateCoordinator? _readingUpdates;
-    private CoolingModeCoordinator? _cooling;
+    private ICoolingModeCoordinator? _cooling;
     private WidgetLifecycleController? _widgets;
     private TrayController? _tray;
-    private PowerService? _power;
-    private GroupProfileMonitor? _monitor;
+    private IPowerService? _power;
+    private IGroupProfileMonitor? _monitor;
     private DispatcherQueue? _dispatcherQueue;
     private MainWindow? _window;
     private AppShutdownCoordinator? _shutdown;
@@ -46,41 +48,40 @@ public partial class App : Application
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
         _dispatcherQueue = DispatcherQueue.GetForCurrentThread();
-        Settings = await _store.LoadAsync();
-        SettingsNormalization.Apply(Settings);
-        _log.SetEnabled(Settings.LoggingEnabled);
-        _strings = Strings.Load(Settings.Language, Log);
-        Strings.EnsureDefaultFiles(Log);
+        _services = await AppComposition.CreateAsync(_dispatcherQueue);
+        Settings = Get<AppSettings>();
+        _store = Get<ISettingsStore>();
+        _log = Get<IDiagnosticLog>();
+        _strings = Get<Strings>();
+        Sensors = Get<ISensorService>();
+        Fans = Get<IFanService>();
 
-        Sensors = await SensorService.CreateAsync(Log);
-        Fans = await FanService.CreateAsync(Log, _strings.T("fan.name"));
-        Settings.ApplyTo(Sensors.Readings);
-        Settings.ApplyToFans(Fans.Readings);
-        _cooling = new CoolingModeCoordinator(Settings, Sensors.Readings, Fans, SaveSettings, Log);
+        _cooling = Get<ICoolingModeCoordinator>();
         _cooling.Initialize();
 
-        _monitor = new GroupProfileMonitor(Log);
+        _monitor = Get<IGroupProfileMonitor>();
         _monitor.MatchChanged += OnGroupMatchChanged;
         _monitor.Configure(Settings.ProfileGroups);
         _monitor.StartPolling(5000);
 
-        _power = new PowerService(Log, () => Sensors.Readings);
+        _power = Get<IPowerService>();
         _power.Expired += OnPowerExpired;
         _power.Configure(Settings.Power);
         _power.Start();
 
         _tray = new TrayController(BuildCommands(), _strings);
-        _readingUpdates = new ReadingUpdateCoordinator(Sensors, Fans,
-            action => _dispatcherQueue?.TryEnqueue(() => action()));
+        _readingUpdates = Get<ReadingUpdateCoordinator>();
         _readingUpdates.ReadingsApplied += Refresh;
         _readingUpdates.Start();
-        _widgets = new WidgetLifecycleController(() => Settings, Sensors.Readings, Fans.Readings, SaveSettings);
+        _widgets = Get<WidgetLifecycleController>();
         Refresh();
         _widgets.SetMode(Settings.Mode);
 
         Sensors.StartPolling();
         Fans.StartPolling();
     }
+
+    private T Get<T>() where T : notnull => _services.GetRequiredService<T>();
 
     private TrayMenuCommands BuildCommands() => new(
         SelectSensor, SelectFan, SetRuleBoost, SelectFanMode,
