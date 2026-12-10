@@ -1,3 +1,4 @@
+using SysTempControl;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
@@ -12,17 +13,6 @@ namespace AntiHeatGuard.WinUI;
 internal static class TrayIconRenderer
 {
     private const int Size = 32;
-
-    private static readonly Color[] GradientColors =
-    [
-        Color.FromArgb(41, 182, 246),
-        Color.FromArgb(102, 187, 106),
-        Color.FromArgb(255, 213, 79),
-        Color.FromArgb(255, 138, 60),
-        Color.FromArgb(239, 83, 80)
-    ];
-
-    private static readonly Color UnknownColor = Color.FromArgb(117, 117, 117);
 
     private static readonly PrivateFontCollection PrivateFonts = new();
     private static FontFamily? _orbitron;
@@ -49,20 +39,8 @@ internal static class TrayIconRenderer
 
     internal static Color ColorFor(float? temperature, float[] thresholds)
     {
-        if (temperature is not { } t || !float.IsFinite(t) || thresholds.Length != GradientColors.Length)
-            return UnknownColor;
-
-        if (t <= thresholds[0]) return GradientColors[0];
-        if (t >= thresholds[^1]) return GradientColors[^1];
-        for (var i = 0; i < thresholds.Length - 1; i++)
-        {
-            if (t <= thresholds[i + 1])
-            {
-                var fraction = (t - thresholds[i]) / (thresholds[i + 1] - thresholds[i]);
-                return Lerp(GradientColors[i], GradientColors[i + 1], fraction);
-            }
-        }
-        return GradientColors[^1];
+        var color = DisplayColorScale.ForValue(temperature, thresholds);
+        return Color.FromArgb(color.R, color.G, color.B);
     }
 
     internal static RenderedIcon Create(string label, Color color)
@@ -124,10 +102,6 @@ internal static class TrayIconRenderer
         return path;
     }
 
-    private static Color Lerp(Color from, Color to, float fraction) => Color.FromArgb(
-        (int)(from.R + (to.R - from.R) * fraction),
-        (int)(from.G + (to.G - from.G) * fraction),
-        (int)(from.B + (to.B - from.B) * fraction));
 }
 
 /// <summary>Иконка с корректным освобождением HICON (Icon.FromHandle его не освобождает).</summary>

@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 namespace SysTempControl;
 
 /// <summary>
@@ -5,7 +7,7 @@ namespace SysTempControl;
 /// и готовые подписи для всех форматов. Реализуют датчики температуры
 /// и вентиляторы — рендер не различает их тип.
 /// </summary>
-public interface IDisplayRow
+public interface IDisplayRow : INotifyPropertyChanged
 {
     string DisplayName { get; }
     string ShortName { get; }

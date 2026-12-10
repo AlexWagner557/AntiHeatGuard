@@ -94,7 +94,6 @@ public partial class App : Application
     private void Refresh()
     {
         _tray?.Update(Sensors.Readings, Fans.Readings, Settings, _appliedMode ?? ManualModeName());
-        _widget?.Update(Sensors.Readings, Fans.Readings);
     }
 
     private void ToggleWidget(bool show)
@@ -103,14 +102,13 @@ public partial class App : Application
         {
             if (_widget is null)
             {
-                _widget = new WidgetWindow();
+                _widget = new WidgetWindow(Sensors.Readings, Fans.Readings);
                 _widget.PositionChanged += SaveSettings;
                 _widget.ApplySettings(Settings);
                 _widget.CloseRequested += () => ToggleWidget(false);
                 _widget.Closed += (_, _) => _widget = null;
             }
             _widget.ShowWidget();
-            _widget.Update(Sensors.Readings, Fans.Readings);
         }
         else
         {
