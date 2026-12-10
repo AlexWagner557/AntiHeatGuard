@@ -8,7 +8,17 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
-        UnhandledException += (_, args) => args.Handled = true; // заглушка до общего журнала
+        UnhandledException += (_, args) =>
+        {
+            try
+            {
+                System.IO.File.AppendAllText(
+                    System.IO.Path.Combine(System.AppContext.BaseDirectory, "winui-crash.log"),
+                    $"{System.DateTime.Now:u} {args.Exception}\n");
+            }
+            catch { /* журнал не должен ронять приложение */ }
+            args.Handled = true;
+        };
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)

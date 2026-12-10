@@ -5,7 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="Anti Heat Guard — WinUI 3">
 
-    <Grid Padding="20" RowDefinitions="Auto,Auto,*">
+    <Grid Padding="20" RowDefinitions="Auto,Auto,*,Auto,Auto">
         <StackPanel Grid.Row="0" Spacing="4">
             <TextBlock Text="Anti Heat Guard" FontSize="24" FontWeight="SemiBold" />
             <TextBlock Text="WinUI 3 · общее ядро с WinForms-версией"
@@ -14,5 +14,9 @@
         <TextBlock Grid.Row="1" Margin="0,16,0,8"
                    Text="Датчики (обновление каждые 2 с)" FontWeight="SemiBold" />
         <ListView Grid.Row="2" x:Name="SensorList" />
+        <TextBlock Grid.Row="3" x:Name="FansHeader" Margin="0,16,0,8"
+                   Text="Вентиляторы (только чтение, управление не применяется)"
+                   FontWeight="SemiBold" />
+        <ListView Grid.Row="4" x:Name="FanList" MaxHeight="160" />
     </Grid>
 </Window>
