@@ -12,7 +12,7 @@
                 <MenuFlyoutItem x:Name="StyleCompactH" Text="Компактный — горизонтально" Click="StyleCompactH_Click" />
                 <MenuFlyoutItem x:Name="StyleCompactV" Text="Компактный — вертикально" Click="StyleCompactV_Click" />
                 <MenuFlyoutSeparator />
-                <ToggleMenuFlyoutItem x:Name="TopMostToggle" Text="Поверх окон" Click="TopMost_Click" />
+                <ToggleMenuFlyoutItem x:Name="TopMostToggle" Text="Поверх окон" IsChecked="True" Click="TopMost_Click" />
                 <MenuFlyoutSeparator />
                 <MenuFlyoutItem Text="Закрыть виджет" Click="CloseWidget_Click" />
             </MenuFlyout>

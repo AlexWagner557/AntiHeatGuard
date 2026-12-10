@@ -41,6 +41,7 @@ public sealed partial class WidgetWindow : Window
         _presenter = (OverlappedPresenter)_appWindow.Presenter;
         _presenter.SetBorderAndTitleBar(false, false);
         _presenter.IsResizable = false;
+        _presenter.IsAlwaysOnTop = true;
         SystemBackdrop = new DesktopAcrylicBackdrop();
 
         Root.PointerPressed += OnDragStart;

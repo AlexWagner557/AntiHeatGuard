@@ -13,20 +13,22 @@ internal sealed class TrayController : IDisposable
 {
     private readonly TaskbarIcon _tray;
     private readonly List<MenuFlyoutItem> _sensorItems = [];
-    private readonly ToggleMenuFlyoutItem _widgetToggle;
+    private readonly MenuFlyoutItem _widgetItem;
+    private bool _widgetVisible;
     private RenderedIcon? _icon;
 
     internal TrayController(Action openWindow, Action<bool> toggleWidget, Action exit)
     {
         var menu = new MenuFlyout();
         menu.Items.Add(new MenuFlyoutSeparator());
-        _widgetToggle = new ToggleMenuFlyoutItem { Text = "Виджет" };
-        _widgetToggle.Click += (_, _) => toggleWidget(_widgetToggle.IsChecked);
-        menu.Items.Add(_widgetToggle);
-        var open = new MenuFlyoutItem { Text = "Открыть окно" };
-        open.Click += (_, _) => openWindow();
-        var quit = new MenuFlyoutItem { Text = "Выход" };
-        quit.Click += (_, _) => exit();
+        _widgetItem = new MenuFlyoutItem
+        {
+            Text = "Показать виджет",
+            Command = new SimpleCommand(() => toggleWidget(!_widgetVisible))
+        };
+        menu.Items.Add(_widgetItem);
+        var open = new MenuFlyoutItem { Text = "Открыть окно", Command = new SimpleCommand(openWindow) };
+        var quit = new MenuFlyoutItem { Text = "Выход", Command = new SimpleCommand(exit) };
         menu.Items.Add(open);
         menu.Items.Add(quit);
 
@@ -64,8 +66,12 @@ internal sealed class TrayController : IDisposable
             _sensorItems[i].Text = $"{readings[i].DisplayName} — {readings[i].TemperatureText}";
     }
 
-    /// <summary>Синхронизирует галочку «Виджет» при закрытии виджета из его собственного меню.</summary>
-    internal void SetWidgetChecked(bool isChecked) => _widgetToggle.IsChecked = isChecked;
+    /// <summary>Синхронизирует команду при показе и закрытии виджета из любого места.</summary>
+    internal void SetWidgetChecked(bool isChecked)
+    {
+        _widgetVisible = isChecked;
+        _widgetItem.Text = isChecked ? "Скрыть виджет" : "Показать виджет";
+    }
 
     private void EnsureSensorItems(IReadOnlyList<SensorReading> readings)
     {
