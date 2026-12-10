@@ -1,0 +1,14 @@
+# Сборка
+bin/
+obj/
+publish/
+*.user
+.vs/
+
+# Диагностика и журналы
+*.log
+fan-probe.txt
+settings-shot*.png
+menu-shot*.png
+about-shot*.png
+icon-samples/

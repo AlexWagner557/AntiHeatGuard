@@ -1,0 +1,139 @@
+using System.Text.RegularExpressions;
+using LibreHardwareMonitor.Hardware;
+
+namespace SysTempControl;
+
+internal sealed class HardwareTemperatureSource : IDisposable
+{
+    private static readonly float[] CpuThresholds = [40, 55, 70, 82, 95];
+    private static readonly float[] GpuThresholds = [35, 50, 65, 78, 90];
+    private static readonly float[] GpuMemoryThresholds = [40, 55, 70, 85, 100];
+    private static readonly float[] RamThresholds = [35, 45, 55, 70, 85];
+    private static readonly Regex GpuModel = new(@"\b(?:RTX|GTX|RX)\s*(\d{3,5})\b", RegexOptions.IgnoreCase);
+
+    private readonly Computer _computer = new()
+    {
+        IsCpuEnabled = true,
+        IsGpuEnabled = true,
+        IsMemoryEnabled = true
+    };
+
+    private readonly List<(SensorReading Reading, ISensor Sensor)> _bindings = [];
+
+    internal IReadOnlyList<SensorReading> Readings { get; }
+
+    internal HardwareTemperatureSource()
+    {
+        try
+        {
+            _computer.Open();
+            foreach (var hardware in _computer.Hardware)
+            {
+                UpdateTree(hardware);
+                Discover(hardware);
+            }
+
+            Readings = _bindings.Select(binding => binding.Reading).ToArray();
+        }
+        catch
+        {
+            _computer.Close();
+            throw;
+        }
+    }
+
+    internal void ReadTemperatures(Span<float?> temperatures)
+    {
+        if (_bindings.Count == 0) return;
+        foreach (var hardware in _computer.Hardware)
+            hardware.Update();
+
+        for (var index = 0; index < _bindings.Count; index++)
+            temperatures[index] = _bindings[index].Sensor.Value;
+    }
+
+    private void Discover(IHardware hardware)
+    {
+        var temperatures = hardware.Sensors.Where(sensor => sensor.SensorType == SensorType.Temperature).ToArray();
+        switch (hardware.HardwareType)
+        {
+            case HardwareType.Cpu:
+                DiscoverCpu(hardware, temperatures);
+                break;
+            case HardwareType.GpuNvidia or HardwareType.GpuAmd:
+                DiscoverGpu(hardware, temperatures);
+                break;
+            case HardwareType.Memory:
+                foreach (var sensor in temperatures.Where(sensor => sensor.Name.StartsWith("DIMM")))
+                    AddMemory(hardware, sensor);
+                break;
+        }
+    }
+
+    private void DiscoverCpu(IHardware hardware, ISensor[] temperatures)
+    {
+        var sensor = temperatures.FirstOrDefault(sensor => sensor.Name == "CPU Package")
+            ?? temperatures.FirstOrDefault(sensor => sensor.Name == "Core Max");
+        if (sensor is not null)
+        {
+            Bind(sensor, new SensorReading
+            {
+                Id = $"cpu:{hardware.Identifier}",
+                LegacyId = "cpu",
+                DisplayName = "CPU + GPU Intel",
+                ShortName = "Int",
+                Group = SensorGroup.Cpu,
+                Thresholds = CpuThresholds
+            });
+        }
+    }
+
+    private void DiscoverGpu(IHardware hardware, ISensor[] temperatures)
+    {
+        var match = GpuModel.Match(hardware.Name);
+        var name = match.Success ? $"GPU {match.Groups[1].Value}" : "GPU";
+        if (temperatures.FirstOrDefault(sensor => sensor.Name == "GPU Core") is { } core)
+            Bind(core, GpuReading(hardware, name, memory: false));
+
+        if (temperatures.FirstOrDefault(sensor => sensor.Name.Contains("Memory Junction")) is { } memory)
+            Bind(memory, GpuReading(hardware, name, memory: true));
+    }
+
+    private static SensorReading GpuReading(IHardware hardware, string name, bool memory)
+    {
+        var legacyId = memory ? "gpu-mem" : "gpu-core";
+        return new()
+        {
+            Id = $"{legacyId}:{hardware.Identifier}",
+            LegacyId = legacyId,
+            DisplayName = memory ? $"{name} M" : name,
+            ShortName = memory ? "GPUm" : "GPU",
+            Group = SensorGroup.GpuDiscrete,
+            Thresholds = memory ? GpuMemoryThresholds : GpuThresholds
+        };
+    }
+
+    private void AddMemory(IHardware hardware, ISensor sensor)
+    {
+        Bind(sensor, new SensorReading
+        {
+            Id = $"ram:{hardware.Identifier}:{sensor.Identifier}",
+            LegacyId = $"ram-{sensor.Name}",
+            DisplayName = $"RAM {sensor.Name}",
+            ShortName = "Ram" + sensor.Name.Split('#').Last().Trim(),
+            Group = SensorGroup.Memory,
+            Thresholds = RamThresholds
+        });
+    }
+
+    private void Bind(ISensor sensor, SensorReading reading) => _bindings.Add((reading, sensor));
+
+    private static void UpdateTree(IHardware hardware)
+    {
+        hardware.Update();
+        foreach (var child in hardware.SubHardware)
+            UpdateTree(child);
+    }
+
+    public void Dispose() => _computer.Close();
+}

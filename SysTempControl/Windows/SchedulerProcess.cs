@@ -1,0 +1,58 @@
+using System.ComponentModel;
+using System.Diagnostics;
+
+namespace SysTempControl;
+
+internal readonly record struct ProcessResult(int ExitCode, string Output);
+
+internal static class SchedulerProcess
+{
+    internal static async Task<ProcessResult> RunAsync(
+        ProcessStartInfo startInfo, TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(timeout);
+        startInfo.UseShellExecute = false;
+        startInfo.CreateNoWindow = true;
+        startInfo.RedirectStandardOutput = true;
+        startInfo.RedirectStandardError = true;
+        try
+        {
+            deadline.Token.ThrowIfCancellationRequested();
+            using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Процесс не запущен.");
+            try
+            {
+                var stdout = process.StandardOutput.ReadToEndAsync(deadline.Token);
+                var stderr = process.StandardError.ReadToEndAsync(deadline.Token);
+                var exit = process.WaitForExitAsync(deadline.Token);
+                await Task.WhenAll(stdout, stderr, exit).WaitAsync(deadline.Token).ConfigureAwait(false);
+                return new(process.ExitCode, ((await stdout) + (await stderr)).Trim());
+            }
+            catch (OperationCanceledException)
+            {
+                await TerminateAsync(process).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                return new(-1, "Истекло время ожидания команды Планировщика.");
+            }
+        }
+        catch (Exception error) when (error is Win32Exception or InvalidOperationException or IOException)
+        {
+            return new(-1, error.Message);
+        }
+    }
+
+    private static async Task TerminateAsync(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            await process.WaitForExitAsync(cleanup.Token).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is InvalidOperationException or Win32Exception or OperationCanceledException)
+        {
+            Trace.TraceWarning("Не удалось подтвердить остановку процесса: {0}", error.Message);
+        }
+    }
+}
