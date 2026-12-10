@@ -25,6 +25,7 @@ public partial class App : Application
     private GroupProfileMonitor? _monitor;
     private DispatcherQueue? _dispatcherQueue;
     private MainWindow? _window;
+    private AppShutdownCoordinator? _shutdown;
     private bool _exiting;
 
     public App()
@@ -51,8 +52,8 @@ public partial class App : Application
         _strings = Strings.Load(Settings.Language, Log);
         Strings.EnsureDefaultFiles(Log);
 
-        Sensors = new SensorService(Log);
-        Fans = new FanService(Log, _strings.T("fan.name"));
+        Sensors = await SensorService.CreateAsync(Log);
+        Fans = await FanService.CreateAsync(Log, _strings.T("fan.name"));
         Settings.ApplyTo(Sensors.Readings);
         Settings.ApplyToFans(Fans.Readings);
         _cooling = new CoolingModeCoordinator(Settings, Sensors.Readings, Fans, SaveSettings, Log);
@@ -309,21 +310,35 @@ public partial class App : Application
         Refresh();
     }
 
-    private void ExitApp()
+    private async void ExitApp()
     {
         if (_exiting) return;
+        _shutdown ??= new AppShutdownCoordinator(PrepareForExit,
+        [
+            ("датчики", () => Sensors.StopAsync()),
+            ("вентиляторы", () => Fans.StopAsync()),
+            ("группы программ", () => _monitor?.StopAsync() ?? Task.CompletedTask),
+            ("настройки", () => _store.FlushAsync()),
+            ("журнал", () => _log.StopAsync())
+        ], TimeSpan.FromSeconds(2), Log);
+
+        try { await _shutdown.RunAsync(); }
+        finally { Exit(); }
+    }
+
+    private void PrepareForExit()
+    {
         _exiting = true;
         _readingUpdates?.Dispose();
-        _monitor?.Dispose();
-        _power?.Dispose();
+        if (_monitor is not null) _monitor.MatchChanged -= OnGroupMatchChanged;
+        if (_power is not null)
+        {
+            _power.Expired -= OnPowerExpired;
+            _power.Dispose();
+        }
         _widgets?.CloseForExit();
         _tray?.Dispose();
         _window?.Close();
-        Sensors.StopAsync().Wait(TimeSpan.FromSeconds(2));
-        Fans.StopAsync().Wait(TimeSpan.FromSeconds(2));
-        _store.FlushAsync().Wait(TimeSpan.FromSeconds(2));
-        _log.StopAsync().Wait(TimeSpan.FromSeconds(2));
-        Exit();
     }
 
     private void SaveSettings() => _store.QueueSave(Settings);

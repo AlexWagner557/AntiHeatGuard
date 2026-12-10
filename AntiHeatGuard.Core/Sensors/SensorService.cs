@@ -18,6 +18,11 @@ internal sealed class SensorService : IReadingSnapshotSource
         remove => TemperaturesChanged -= value;
     }
 
+    /// <summary>Выполняет блокирующее обнаружение оборудования вне UI-потока.</summary>
+    internal static Task<SensorService> CreateAsync(Action<string>? log,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => new SensorService(log), cancellationToken);
+
     internal SensorService(Action<string>? log)
     {
         _hardware = new HardwareTemperatureSource();

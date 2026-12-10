@@ -1,18 +1,34 @@
 using System.Diagnostics;
+using System.Threading.Channels;
 
 namespace SysTempControl;
 
 /// <summary>
 /// Следит за списком запущенных процессов и сообщает, какой режим охлаждения
-/// выбран группами программ. Совпадение пересчитывается периодически и сразу
-/// после изменения списка групп.
+/// выбран группами программ. Все пересчёты выполняет один последовательный worker.
 /// </summary>
-internal sealed class GroupProfileMonitor(Action<string> log) : IDisposable
+internal sealed class GroupProfileMonitor : IDisposable
 {
     private readonly object _gate = new();
+    private readonly Action<string> _log;
+    private readonly Func<ISet<string>> _processNames;
+    private readonly Channel<bool> _requests = Channel.CreateBounded<bool>(
+        new BoundedChannelOptions(1)
+        {
+            FullMode = BoundedChannelFullMode.DropOldest,
+            SingleReader = true
+        });
+    private readonly Task _worker;
     private IReadOnlyList<ProfileGroup> _groups = [];
     private System.Threading.Timer? _timer;
     private string? _match;
+
+    internal GroupProfileMonitor(Action<string> log, Func<ISet<string>>? processNames = null)
+    {
+        _log = log;
+        _processNames = processNames ?? RunningProcessNames;
+        _worker = RunAsync();
+    }
 
     /// <summary>Срабатывает, когда совпадение сменилось (появилось, изменилось или пропало).</summary>
     internal event Action? MatchChanged;
@@ -29,13 +45,34 @@ internal sealed class GroupProfileMonitor(Action<string> log) : IDisposable
     internal void Configure(IReadOnlyList<ProfileGroup> groups)
     {
         lock (_gate) _groups = groups;
-        _ = Task.Run(Evaluate);
+        RequestEvaluation();
     }
 
     internal void StartPolling(int intervalMs) =>
-        _timer = new System.Threading.Timer(_ => Evaluate(), null, intervalMs, intervalMs);
+        _timer = new System.Threading.Timer(_ => RequestEvaluation(), null, intervalMs, intervalMs);
 
-    public void Dispose() => _timer?.Dispose();
+    /// <summary>Прекращает новые запросы и ждёт завершения уже начатого сканирования.</summary>
+    internal Task StopAsync()
+    {
+        Dispose();
+        return _worker;
+    }
+
+    public void Dispose()
+    {
+        _timer?.Dispose();
+        _requests.Writer.TryComplete();
+    }
+
+    private void RequestEvaluation() => _requests.Writer.TryWrite(true);
+
+    private async Task RunAsync()
+    {
+        // Даже первый запрос не выполняет сканирование процессов на потоке вызывающего.
+        await Task.Yield();
+        await foreach (var _ in _requests.Reader.ReadAllAsync().ConfigureAwait(false))
+            Evaluate();
+    }
 
     private void Evaluate()
     {
@@ -46,11 +83,11 @@ internal sealed class GroupProfileMonitor(Action<string> log) : IDisposable
         try
         {
             if (groups.Count > 0)
-                match = Match(groups, RunningProcessNames());
+                match = Match(groups, _processNames());
         }
         catch (Exception error)
         {
-            log($"Список процессов недоступен: {error.Message}");
+            _log($"Список процессов недоступен: {error.Message}");
         }
 
         var changed = false;

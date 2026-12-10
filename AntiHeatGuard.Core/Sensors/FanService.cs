@@ -19,6 +19,11 @@ internal sealed class FanService : IReadingSnapshotSource, IFanControlService
         remove => FansChanged -= value;
     }
 
+    /// <summary>Выполняет блокирующее обнаружение вентиляторов вне UI-потока.</summary>
+    internal static Task<FanService> CreateAsync(Action<string>? log,
+        string nameTemplate = "Вентилятор {0}", CancellationToken cancellationToken = default) =>
+        Task.Run(() => new FanService(log, nameTemplate), cancellationToken);
+
     internal FanService(Action<string>? log, string nameTemplate = "Вентилятор {0}")
     {
         try { _lhm = new FanHardwareSource(); }
