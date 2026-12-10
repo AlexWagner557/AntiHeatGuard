@@ -5,26 +5,26 @@ using System.Text.Json;
 
 namespace AntiHeatGuard.WinUI;
 
-/// <summary>Владеет общими сервисами, настройками, треем и окнами приложения.</summary>
+/// <summary>Composition root: создаёт сервисы и связывает их с окнами приложения.</summary>
 public partial class App : Application
 {
     internal SensorService Sensors { get; private set; } = null!;
     internal FanService Fans { get; private set; } = null!;
     internal AppSettings Settings { get; private set; } = new();
-    internal string? AppliedMode => _appliedMode;
+    internal string? AppliedMode => _cooling?.AppliedMode;
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private readonly SettingsStore _store = SettingsStore.Default;
     private readonly DiagnosticLog _log = new(Path.Combine(AppContext.BaseDirectory, "AntiHeatGuard.log"));
-    private ReadingUpdateCoordinator? _readingUpdates;
     private Strings _strings = Strings.Load(Strings.DefaultCode);
+    private ReadingUpdateCoordinator? _readingUpdates;
+    private CoolingModeCoordinator? _cooling;
+    private WidgetLifecycleController? _widgets;
     private TrayController? _tray;
     private PowerService? _power;
     private GroupProfileMonitor? _monitor;
     private DispatcherQueue? _dispatcherQueue;
     private MainWindow? _window;
-    private WidgetWindow? _widget;
-    private string? _appliedMode;
     private bool _exiting;
 
     public App()
@@ -34,9 +34,8 @@ public partial class App : Application
         {
             try
             {
-                System.IO.File.AppendAllText(
-                    System.IO.Path.Combine(System.AppContext.BaseDirectory, "winui-crash.log"),
-                    $"{System.DateTime.Now:u} {args.Exception}\n");
+                File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "winui-crash.log"),
+                    $"{DateTime.Now:u} {args.Exception}\n");
             }
             catch { /* журнал не должен ронять приложение */ }
             args.Handled = true;
@@ -56,12 +55,8 @@ public partial class App : Application
         Fans = new FanService(Log, _strings.T("fan.name"));
         Settings.ApplyTo(Sensors.Readings);
         Settings.ApplyToFans(Fans.Readings);
-        EnsureDefaultRules();
-        var controllable = Fans.Readings.Where(fan => fan.Controllable).ToArray();
-        if (StaticLibrary.EnsureFans(Settings.StaticPresets, controllable))
-            SaveSettings();
-        NormalizeProfileGroups();
-        ApplyFanMode(ManualModeName(), manual: true);
+        _cooling = new CoolingModeCoordinator(Settings, Sensors.Readings, Fans, SaveSettings, Log);
+        _cooling.Initialize();
 
         _monitor = new GroupProfileMonitor(Log);
         _monitor.MatchChanged += OnGroupMatchChanged;
@@ -78,9 +73,9 @@ public partial class App : Application
             action => _dispatcherQueue?.TryEnqueue(() => action()));
         _readingUpdates.ReadingsApplied += Refresh;
         _readingUpdates.Start();
+        _widgets = new WidgetLifecycleController(() => Settings, Sensors.Readings, Fans.Readings, SaveSettings);
         Refresh();
-        if (Settings.Mode is "Widget" or "TrayAndWidget")
-            ToggleWidget(true);
+        _widgets.SetMode(Settings.Mode);
 
         Sensors.StartPolling();
         Fans.StartPolling();
@@ -90,32 +85,8 @@ public partial class App : Application
         SelectSensor, SelectFan, SetRuleBoost, SelectFanMode,
         SetShutdownTimer, SetKeepAwake, ShowWindow, ExitApp);
 
-    // Вызывается после применения нового снимка или после изменения настроек.
-    private void Refresh()
-    {
-        _tray?.Update(Sensors.Readings, Fans.Readings, Settings, _appliedMode ?? ManualModeName());
-    }
-
-    private void ToggleWidget(bool show)
-    {
-        if (show)
-        {
-            if (_widget is null)
-            {
-                _widget = new WidgetWindow(Sensors.Readings, Fans.Readings);
-                _widget.PositionChanged += SaveSettings;
-                _widget.ApplySettings(Settings);
-                _widget.CloseRequested += () => ToggleWidget(false);
-                _widget.Closed += (_, _) => _widget = null;
-            }
-            _widget.ShowWidget();
-        }
-        else
-        {
-            _widget?.HideWidget();
-        }
-        Refresh();
-    }
+    private void Refresh() =>
+        _tray?.Update(Sensors.Readings, Fans.Readings, Settings, AppliedMode ?? _cooling!.ManualModeName());
 
     private void ShowWindow()
     {
@@ -147,50 +118,21 @@ public partial class App : Application
     {
         rule.Enabled = enabled;
         SaveSettings();
-        Fans.Configure(Settings.FanRules, TemperatureOf);
+        _cooling?.ConfigureRules();
         Refresh();
     }
 
     internal void SelectFanMode(string name)
     {
-        if (ProfileLibrary.Find(Settings.Profiles, name) is null
-            && StaticLibrary.Find(Settings.StaticPresets, name) is null) return;
-        if (ManualModeName() == name) return;
-        if (_monitor?.CurrentMatch is null)
-            ApplyFanMode(name, manual: true);
-        else
-        {
-            RememberManualMode(name);
-            SaveSettings();
-            Log($"Режим «{name}» запомнен, сейчас действует авторежим по группе программ");
-        }
+        _cooling?.SelectFanMode(name, _monitor?.CurrentMatch);
         _window?.RefreshFanModes();
         Refresh();
     }
 
-    private string ManualModeName() =>
-        Settings.ActiveStaticPreset is { Length: > 0 } name ? name : Settings.ActiveProfile;
-
     internal void UpdateProfiles(IReadOnlyList<CoolingProfile> profiles)
     {
-        Settings.Profiles.Clear();
-        Settings.Profiles.AddRange(profiles);
-        NormalizeProfileGroups();
+        _cooling?.UpdateProfiles(profiles, _monitor?.CurrentMatch);
         _monitor?.Configure(Settings.ProfileGroups);
-
-        if (_monitor?.CurrentMatch is null)
-        {
-            var manual = ManualModeName();
-            if (IsStaticMode(manual)) SaveSettings();
-            else
-            {
-                var profile = ProfileLibrary.Find(Settings.Profiles, manual)
-                    ?? Settings.Profiles.FirstOrDefault();
-                if (profile is not null) ApplyFanMode(profile.Name, manual: true);
-            }
-        }
-        else ApplyDesiredMode(force: true);
-
         RebuildTray();
         _window?.RefreshFanModes();
         Refresh();
@@ -198,12 +140,7 @@ public partial class App : Application
 
     internal void UpdateStaticPresets(IReadOnlyList<StaticPreset> presets)
     {
-        Settings.StaticPresets.Clear();
-        Settings.StaticPresets.AddRange(presets);
-        NormalizeProfileGroups();
-        SaveSettings();
-        if (_appliedMode is { Length: > 0 } name && IsStaticMode(name))
-            ApplyFanMode(name, manual: _monitor?.CurrentMatch is null);
+        _cooling?.UpdateStaticPresets(presets, _monitor?.CurrentMatch);
         RebuildTray();
         _window?.RefreshFanModes();
         Refresh();
@@ -211,62 +148,14 @@ public partial class App : Application
 
     internal void UpdateGroups(IReadOnlyList<ProfileGroup> groups)
     {
-        Settings.ProfileGroups.Clear();
-        Settings.ProfileGroups.AddRange(groups);
-        NormalizeProfileGroups();
-        SaveSettings();
+        _cooling?.UpdateGroups(groups);
         _monitor?.Configure(Settings.ProfileGroups);
         Refresh();
     }
 
-    private bool IsStaticMode(string name) =>
-        StaticLibrary.Find(Settings.StaticPresets, name) is not null
-        && ProfileLibrary.Find(Settings.Profiles, name) is null;
-
-    private void RememberManualMode(string name)
-    {
-        if (IsStaticMode(name)) Settings.ActiveStaticPreset = name;
-        else
-        {
-            Settings.ActiveProfile = name;
-            Settings.ActiveStaticPreset = "";
-        }
-    }
-
-    private void NormalizeProfileGroups()
-    {
-        var modes = Settings.Profiles.Select(profile => profile.Name)
-            .Concat(Settings.StaticPresets.Select(preset => preset.Name)).ToArray();
-        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        for (var index = 0; index < Settings.ProfileGroups.Count; index++)
-        {
-            var group = Settings.ProfileGroups[index];
-            var name = group.Name?.Trim() ?? "";
-            if (name.Length == 0) name = $"Группа {index + 1}";
-            if (!usedNames.Add(name))
-            {
-                var suffix = 2;
-                string candidate;
-                do candidate = $"{name} ({suffix++})";
-                while (!usedNames.Add(candidate));
-                name = candidate;
-            }
-            group.Name = name;
-            if (!modes.Contains(group.ProfileName))
-                group.ProfileName = modes.FirstOrDefault() ?? "";
-            group.Programs = (group.Programs ?? [])
-                .Select(program => program.Trim())
-                .Where(program => program.Length > 0)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-        }
-    }
-
     private void ApplyDesiredMode(bool force = false)
     {
-        var desired = _monitor?.CurrentMatch ?? ManualModeName();
-        if (!force && desired == _appliedMode) return;
-        ApplyFanMode(desired, manual: false);
+        _cooling?.ApplyDesiredMode(_monitor?.CurrentMatch, force);
         RebuildTray();
         _window?.RefreshFanModes();
         Refresh();
@@ -285,78 +174,6 @@ public partial class App : Application
     {
         _tray?.Dispose();
         _tray = new TrayController(BuildCommands(), _strings);
-    }
-
-    private void ApplyFanMode(string name, bool manual)
-    {
-        var profile = ProfileLibrary.Find(Settings.Profiles, name);
-        var preset = profile is null ? StaticLibrary.Find(Settings.StaticPresets, name) : null;
-        if (profile is null && preset is null)
-        {
-            profile = Settings.Profiles.FirstOrDefault();
-            if (profile is null) return;
-            name = profile.Name;
-        }
-
-        _appliedMode = name;
-        var controllable = Fans.Readings.Where(fan => fan.Controllable).ToArray();
-        if (preset is not null)
-        {
-            if (manual) Settings.ActiveStaticPreset = name;
-            var speeds = StaticLibrary.SpeedsOf(preset, controllable);
-            SaveSettings();
-            Fans.SetStaticSpeeds(speeds);
-            Log($"Режим вентиляторов: {name} (фикс.)");
-        }
-        else
-        {
-            if (manual)
-            {
-                Settings.ActiveProfile = name;
-                Settings.ActiveStaticPreset = "";
-            }
-            ProfileLibrary.Apply(profile!, Settings.FanRules);
-            SaveSettings();
-            Fans.SetStaticSpeeds(null);
-            Fans.Configure(Settings.FanRules, TemperatureOf);
-            Log($"Режим вентиляторов: {name}");
-        }
-    }
-
-    private void EnsureDefaultRules()
-    {
-        var controllable = Fans.Readings.Where(fan => fan.Controllable).ToArray();
-        var changed = false;
-        var number = 0;
-        foreach (var fan in controllable)
-        {
-            number++;
-            if (Settings.FanRules.Any(rule => rule.FanId == fan.Id)) continue;
-            var gpu = number > 1;
-            var sensor = gpu
-                ? Sensors.Readings.FirstOrDefault(reading => reading.Group == SensorGroup.GpuDiscrete
-                    && reading.LegacyId != "gpu-mem")
-                : Sensors.Readings.FirstOrDefault(reading => reading.Group == SensorGroup.Cpu);
-            if (sensor is null) continue;
-            Settings.FanRules.Add(new FanRule
-            {
-                FanId = fan.Id,
-                SensorId = sensor.Id,
-                EnterTemp = 75,
-                FullSpeedTemp = gpu ? 105 : 100,
-                Enabled = false
-            });
-            changed = true;
-        }
-        if (changed) SaveSettings();
-    }
-
-    private float? TemperatureOf(string sensorId)
-    {
-        foreach (var reading in Sensors.Readings)
-            if (reading.Id == sensorId || reading.LegacyId == sensorId)
-                return reading.Temperature;
-        return null;
     }
 
     internal void SetShutdownTimer(int minutes)
@@ -386,21 +203,22 @@ public partial class App : Application
         if (mode is not ("Tray" or "Widget" or "TrayAndWidget")) return;
         Settings.Mode = mode;
         SaveSettings();
-        ToggleWidget(mode != "Tray");
+        _widgets?.SetMode(mode);
+        Refresh();
     }
 
     internal void SetWidgetStyle(string style)
     {
         Settings.WidgetStyle = style;
         SaveSettings();
-        _widget?.ApplySettings(Settings);
+        _widgets?.ApplySettings();
     }
 
     internal void SetTopMost(bool enabled)
     {
         Settings.WidgetTopMost = enabled;
         SaveSettings();
-        _widget?.ApplySettings(Settings);
+        _widgets?.ApplySettings();
     }
 
     internal void SetTransparency(bool enabled)
@@ -430,8 +248,7 @@ public partial class App : Application
         Settings.Language = code;
         _strings = Strings.Load(code, Log);
         SaveSettings();
-        _tray?.Dispose();
-        _tray = new TrayController(BuildCommands(), _strings);
+        RebuildTray();
         Refresh();
     }
 
@@ -458,12 +275,12 @@ public partial class App : Application
 
     internal void ResetSettings()
     {
-        var language = Settings.Language;
-        Settings = new AppSettings { Language = language };
-        SettingsNormalization.Apply(Settings);
+        var defaults = new AppSettings { Language = Settings.Language };
+        SettingsNormalization.Apply(defaults);
+        Settings.CopyFrom(defaults);
         ApplyLoadedSettings();
         foreach (var rule in Settings.FanRules) rule.Enabled = true;
-        Fans.Configure(Settings.FanRules, TemperatureOf);
+        _cooling?.ConfigureRules();
         SaveSettings();
         Refresh();
     }
@@ -473,18 +290,13 @@ public partial class App : Application
         _log.SetEnabled(Settings.LoggingEnabled);
         Settings.ApplyTo(Sensors.Readings);
         Settings.ApplyToFans(Fans.Readings);
-        EnsureDefaultRules();
-        StaticLibrary.EnsureFans(Settings.StaticPresets,
-            Fans.Readings.Where(fan => fan.Controllable).ToArray());
-        NormalizeProfileGroups();
-        ApplyFanMode(ManualModeName(), manual: true);
+        _cooling?.Initialize();
         _monitor?.Configure(Settings.ProfileGroups);
         _power?.Configure(Settings.Power);
         _strings = Strings.Load(Settings.Language, Log);
-        _tray?.Dispose();
-        _tray = new TrayController(BuildCommands(), _strings);
-        ToggleWidget(Settings.Mode != "Tray");
-        _widget?.ApplySettings(Settings);
+        RebuildTray();
+        _widgets?.ApplySettings();
+        _widgets?.SetMode(Settings.Mode);
         _window?.ApplyAppearance(Settings);
         SaveSettings();
         Refresh();
@@ -504,7 +316,7 @@ public partial class App : Application
         _readingUpdates?.Dispose();
         _monitor?.Dispose();
         _power?.Dispose();
-        _widget?.CloseForExit();
+        _widgets?.CloseForExit();
         _tray?.Dispose();
         _window?.Close();
         Sensors.StopAsync().Wait(TimeSpan.FromSeconds(2));

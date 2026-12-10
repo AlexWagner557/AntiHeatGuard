@@ -1,7 +1,7 @@
 namespace SysTempControl;
 
 /// <summary>Координирует источники вентиляторов, фоновый опрос и атомарные снимки.</summary>
-internal sealed class FanService : IReadingSnapshotSource
+internal sealed class FanService : IReadingSnapshotSource, IFanControlService
 {
     private readonly FanHardwareSource? _lhm;
     private readonly MsiFanSource _msi;
@@ -59,6 +59,11 @@ internal sealed class FanService : IReadingSnapshotSource
 
     internal void SetStaticSpeeds(IReadOnlyDictionary<string, int>? speeds) =>
         _control.SetStaticSpeeds(speeds);
+
+    IReadOnlyList<FanReading> IFanControlService.Readings => Readings;
+    void IFanControlService.Configure(IReadOnlyList<FanRule> rules, Func<string, float?> temperatureOf) =>
+        Configure(rules, temperatureOf);
+    void IFanControlService.SetStaticSpeeds(IReadOnlyDictionary<string, int>? speeds) => SetStaticSpeeds(speeds);
 
     // Вызывается только на UI-потоке. Worker не изменяет FanReading.
     internal bool ApplyLatest() => _snapshots.ApplyTo(_readings);
