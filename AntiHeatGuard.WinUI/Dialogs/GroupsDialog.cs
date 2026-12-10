@@ -166,7 +166,8 @@ internal sealed class GroupsDialog : ContentDialog
         if (_updating || _state.Current is not { } group) return;
         var name = _name.Text.Trim();
         if (name.Length > 0) group.Name = name;
-        group.ProfileName = _mode.SelectedItem as string ?? _modeNames.FirstOrDefault() ?? "";
+        group.ProfileName = _mode.SelectedItem as string
+            ?? (_modeNames.Count > 0 ? _modeNames[0] : "");
         group.Programs = _programs.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
             .Select(line => line.Trim())
             .Where(line => line.Length > 0)

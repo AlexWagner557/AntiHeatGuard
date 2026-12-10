@@ -14,23 +14,13 @@ internal interface ICoolingModeCoordinator
 }
 
 /// <summary>Доменный сервис режимов охлаждения, не знающий об окнах и трее.</summary>
-internal sealed class CoolingModeCoordinator : ICoolingModeCoordinator
+internal sealed class CoolingModeCoordinator(
+    AppSettings _settings,
+    IReadOnlyList<SensorReading> _sensors,
+    IFanControlService _fans,
+    ISettingsStore _store,
+    IDiagnosticLog _log) : ICoolingModeCoordinator
 {
-    private readonly AppSettings _settings;
-    private readonly IReadOnlyList<SensorReading> _sensors;
-    private readonly IFanControlService _fans;
-    private readonly ISettingsStore _store;
-    private readonly IDiagnosticLog _log;
-
-    public CoolingModeCoordinator(AppSettings settings, IReadOnlyList<SensorReading> sensors,
-        IFanControlService fans, ISettingsStore store, IDiagnosticLog log)
-    {
-        _settings = settings;
-        _sensors = sensors;
-        _fans = fans;
-        _store = store;
-        _log = log;
-    }
 
     public string? AppliedMode { get; private set; }
 

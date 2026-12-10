@@ -43,7 +43,7 @@ internal sealed class TrayController : IDisposable
         UpdateSensorItems(readings);
         UpdateFanItems(fans);
         UpdateRuleItems(readings, fans, settings.FanRules);
-        UpdateModeItems(settings, appliedMode);
+        UpdateModeItems(appliedMode);
         UpdatePowerItems(settings.Power);
         _icons.Update(readings, fans, settings.Mode);
     }
@@ -210,7 +210,7 @@ internal sealed class TrayController : IDisposable
         }
     }
 
-    private void UpdateModeItems(AppSettings settings, string appliedMode)
+    private void UpdateModeItems(string appliedMode)
     {
         if (_modeParent is not null)
             _modeParent.Text = _strings.T("menu.modeCurrent", _strings.ModeName(appliedMode));

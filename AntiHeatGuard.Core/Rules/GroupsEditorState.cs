@@ -14,6 +14,7 @@ internal sealed class GroupsEditorState
     }
 
     internal List<ProfileGroup> Items { get; }
+    private string DefaultMode => _modeNames.Count > 0 ? _modeNames[0] : "";
     internal int CurrentIndex { get; set; } = -1;
     internal ProfileGroup? Current => CurrentIndex >= 0 && CurrentIndex < Items.Count
         ? Items[CurrentIndex] : null;
@@ -23,7 +24,7 @@ internal sealed class GroupsEditorState
         var group = new ProfileGroup
         {
             Name = UniqueName("Новая группа"),
-            ProfileName = _modeNames.FirstOrDefault() ?? "",
+            ProfileName = DefaultMode,
             Programs = []
         };
         Items.Add(group);
@@ -66,7 +67,7 @@ internal sealed class GroupsEditorState
             }
             Items[index].Name = name;
             if (!_modeNames.Contains(Items[index].ProfileName))
-                Items[index].ProfileName = _modeNames.FirstOrDefault() ?? "";
+                Items[index].ProfileName = DefaultMode;
         }
         return Items.Select(Clone).ToList();
     }

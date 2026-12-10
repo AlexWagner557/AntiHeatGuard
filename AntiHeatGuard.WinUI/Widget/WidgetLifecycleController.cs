@@ -3,22 +3,13 @@ using SysTempControl;
 namespace AntiHeatGuard.WinUI;
 
 /// <summary>Создание, скрытие и закрытие виджета отделены от composition root приложения.</summary>
-internal sealed class WidgetLifecycleController
+internal sealed class WidgetLifecycleController(
+    AppSettings _settings,
+    IReadOnlyList<SensorReading> _sensors,
+    IReadOnlyList<FanReading> _fans,
+    ISettingsStore _store)
 {
-    private readonly AppSettings _settings;
-    private readonly IReadOnlyList<SensorReading> _sensors;
-    private readonly IReadOnlyList<FanReading> _fans;
-    private readonly ISettingsStore _store;
     private WidgetWindow? _widget;
-
-    public WidgetLifecycleController(AppSettings settings, IReadOnlyList<SensorReading> sensors,
-        IReadOnlyList<FanReading> fans, ISettingsStore store)
-    {
-        _settings = settings;
-        _sensors = sensors;
-        _fans = fans;
-        _store = store;
-    }
 
     internal void SetMode(string mode)
     {

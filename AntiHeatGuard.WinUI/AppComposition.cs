@@ -9,8 +9,8 @@ internal static class AppComposition
 {
     internal static async Task<ServiceProvider> CreateAsync(DispatcherQueue dispatcher)
     {
-        ISettingsStore store = SettingsStore.Default;
-        IDiagnosticLog log = new DiagnosticLog(Path.Combine(AppContext.BaseDirectory, "AntiHeatGuard.log"));
+        var store = SettingsStore.Default;
+        var log = new DiagnosticLog(Path.Combine(AppContext.BaseDirectory, "AntiHeatGuard.log"));
         void Log(string message)
         {
             System.Diagnostics.Debug.WriteLine(message);
@@ -30,8 +30,8 @@ internal static class AppComposition
 
         var services = new ServiceCollection();
         services.AddSingleton(settings);
-        services.AddSingleton(store);
-        services.AddSingleton(log);
+        services.AddSingleton<ISettingsStore>(store);
+        services.AddSingleton<IDiagnosticLog>(log);
         services.AddSingleton(strings);
         services.AddSingleton<ISensorService>(sensors);
         services.AddSingleton<IFanService>(fans);
