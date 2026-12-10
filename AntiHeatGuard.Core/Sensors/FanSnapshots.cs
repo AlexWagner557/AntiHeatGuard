@@ -1,12 +1,13 @@
 namespace SysTempControl;
 
-/// <summary>Снимки оборотов вентиляторов между worker-опросом и UI-потоком.</summary>
+/// <summary>Снимки оборотов и заданных процентов между worker-опросом и UI-потоком.</summary>
 internal sealed class FanSnapshots(int count)
 {
-    // Буфер принадлежит worker, снимок после публикации больше не меняется.
+    // Буферы принадлежат worker, снимки после публикации больше не меняются.
     internal float?[] SamplingBuffer { get; } = new float?[count];
-    private float?[] _latest = new float?[count];
-    private float?[]? _applied;
+    internal float?[] SamplingPercentBuffer { get; } = new float?[count];
+    private Snapshot _latest = new(new float?[count], new float?[count]);
+    private Snapshot? _applied;
 
     internal bool Publish()
     {
@@ -16,11 +17,15 @@ internal sealed class FanSnapshots(int count)
         {
             if (SamplingBuffer[index] is { } value && !float.IsFinite(value))
                 SamplingBuffer[index] = null;
-            changed |= !Nullable.Equals(SamplingBuffer[index], previous[index]);
+            changed |= !Nullable.Equals(SamplingBuffer[index], previous.Rpms[index]);
+            changed |= !Nullable.Equals(SamplingPercentBuffer[index], previous.Percents[index]);
         }
 
         if (changed)
-            Volatile.Write(ref _latest, (float?[])SamplingBuffer.Clone());
+        {
+            var next = new Snapshot((float?[])SamplingBuffer.Clone(), (float?[])SamplingPercentBuffer.Clone());
+            Volatile.Write(ref _latest, next);
+        }
         return changed;
     }
 
@@ -29,9 +34,14 @@ internal sealed class FanSnapshots(int count)
         var values = Volatile.Read(ref _latest);
         if (ReferenceEquals(values, _applied)) return false;
 
-        for (var index = 0; index < values.Length; index++)
-            readings[index].Rpm = values[index];
+        for (var index = 0; index < values.Rpms.Length; index++)
+        {
+            readings[index].Rpm = values.Rpms[index];
+            readings[index].Percent = values.Percents[index];
+        }
         _applied = values;
         return true;
     }
+
+    private sealed record Snapshot(float?[] Rpms, float?[] Percents);
 }

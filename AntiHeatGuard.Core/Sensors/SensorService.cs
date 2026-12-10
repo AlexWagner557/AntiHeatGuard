@@ -1,7 +1,7 @@
 namespace SysTempControl;
 
 /// <summary>Сводит показания LHM и CIM и публикует один завершённый цикл опроса.</summary>
-internal sealed class SensorService
+internal sealed class SensorService : IReadingSnapshotSource
 {
     private readonly HardwareTemperatureSource _hardware;
     private readonly DiskTemperatureSource _disks;
@@ -11,6 +11,12 @@ internal sealed class SensorService
 
     internal IReadOnlyList<SensorReading> Readings { get; }
     internal event Action? TemperaturesChanged;
+
+    event Action? IReadingSnapshotSource.Changed
+    {
+        add => TemperaturesChanged += value;
+        remove => TemperaturesChanged -= value;
+    }
 
     internal SensorService(Action<string>? log)
     {
@@ -60,6 +66,7 @@ internal sealed class SensorService
 
     // Вызывается только на UI-потоке. Worker не изменяет SensorReading.
     internal bool ApplyLatest() => _snapshots.ApplyTo(_readings);
+    bool IReadingSnapshotSource.ApplyLatest() => ApplyLatest();
 
     internal Task StopAsync() => _pollLoop.StopAsync();
 

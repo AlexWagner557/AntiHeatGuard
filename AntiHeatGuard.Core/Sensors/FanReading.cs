@@ -1,10 +1,14 @@
 namespace SysTempControl;
 
 /// <summary>Метаданные вентилятора и его показание в текущем кадре интерфейса.</summary>
-public sealed class FanReading : IDisplayRow
+public sealed class FanReading : ObservableObject, IDisplayRow
 {
     /// <summary>Опорные точки градиента цвета по оборотам: от тихой работы до максимума.</summary>
     private static readonly float[] RpmThresholds = [2000, 3000, 4000, 5000, 6000];
+
+    private float? _rpm;
+    private float? _percent;
+    private bool _enabled = true;
 
     public required string Id { get; init; }
     public required string DisplayName { get; init; }
@@ -14,12 +18,32 @@ public sealed class FanReading : IDisplayRow
     public bool Controllable { get; init; }
 
     /// <summary>Обороты в минуту; null, если датчик недоступен в этом кадре.</summary>
-    public float? Rpm { get; set; }
+    public float? Rpm
+    {
+        get => _rpm;
+        set
+        {
+            if (!SetProperty(ref _rpm, value)) return;
+            NotifyValueChanged();
+            OnPropertyChanged(nameof(RpmText));
+        }
+    }
 
     /// <summary>Текущий заданный процент скорости при программном управлении.</summary>
-    public float? Percent { get; set; }
+    public float? Percent
+    {
+        get => _percent;
+        set
+        {
+            if (SetProperty(ref _percent, value)) NotifyValueChanged();
+        }
+    }
 
-    public bool Enabled { get; set; } = true;
+    public bool Enabled
+    {
+        get => _enabled;
+        set => SetProperty(ref _enabled, value);
+    }
 
     public string RpmText => Rpm is { } value ? $"{value:F0} RPM" : "—";
 
@@ -40,4 +64,12 @@ public sealed class FanReading : IDisplayRow
         ({ } rpm, null) => $"{rpm / 100:F0}",
         _ => "--"
     };
+
+    private void NotifyValueChanged()
+    {
+        OnPropertyChanged(nameof(IDisplayRow.Value));
+        OnPropertyChanged(nameof(IDisplayRow.ValueText));
+        OnPropertyChanged(nameof(IDisplayRow.CompactValueText));
+        OnPropertyChanged(nameof(IDisplayRow.IconLabel));
+    }
 }

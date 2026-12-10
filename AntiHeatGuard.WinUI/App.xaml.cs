@@ -16,7 +16,7 @@ public partial class App : Application
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private readonly SettingsStore _store = SettingsStore.Default;
     private readonly DiagnosticLog _log = new(Path.Combine(AppContext.BaseDirectory, "AntiHeatGuard.log"));
-    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private ReadingUpdateCoordinator? _readingUpdates;
     private Strings _strings = Strings.Load(Strings.DefaultCode);
     private TrayController? _tray;
     private PowerService? _power;
@@ -74,12 +74,14 @@ public partial class App : Application
         _power.Start();
 
         _tray = new TrayController(BuildCommands(), _strings);
+        _readingUpdates = new ReadingUpdateCoordinator(Sensors, Fans,
+            action => _dispatcherQueue?.TryEnqueue(() => action()));
+        _readingUpdates.ReadingsApplied += Refresh;
+        _readingUpdates.Start();
         Refresh();
         if (Settings.Mode is "Widget" or "TrayAndWidget")
             ToggleWidget(true);
 
-        _timer.Tick += (_, _) => Refresh();
-        _timer.Start();
         Sensors.StartPolling();
         Fans.StartPolling();
     }
@@ -88,10 +90,9 @@ public partial class App : Application
         SelectSensor, SelectFan, SetRuleBoost, SelectFanMode,
         SetShutdownTimer, SetKeepAwake, ShowWindow, ExitApp);
 
+    // Вызывается после применения нового снимка или после изменения настроек.
     private void Refresh()
     {
-        Sensors.ApplyLatest();
-        Fans.ApplyLatest();
         _tray?.Update(Sensors.Readings, Fans.Readings, Settings, _appliedMode ?? ManualModeName());
         _widget?.Update(Sensors.Readings, Fans.Readings);
     }
@@ -502,7 +503,7 @@ public partial class App : Application
     {
         if (_exiting) return;
         _exiting = true;
-        _timer.Stop();
+        _readingUpdates?.Dispose();
         _monitor?.Dispose();
         _power?.Dispose();
         _widget?.CloseForExit();

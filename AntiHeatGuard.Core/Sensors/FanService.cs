@@ -6,7 +6,7 @@ namespace SysTempControl;
 /// Записи в контроллер идут с гистерезисом: только при смене процента
 /// или переходе усиление/покой — EC не перегружается.
 /// </summary>
-internal sealed class FanService
+internal sealed class FanService : IReadingSnapshotSource
 {
     private readonly FanHardwareSource? _lhm;
     private readonly MsiFanSource _msi;
@@ -22,6 +22,12 @@ internal sealed class FanService
 
     internal IReadOnlyList<FanReading> Readings { get; }
     internal event Action? FansChanged;
+
+    event Action? IReadingSnapshotSource.Changed
+    {
+        add => FansChanged += value;
+        remove => FansChanged -= value;
+    }
 
     internal FanService(Action<string>? log, string nameTemplate = "Вентилятор {0}")
     {
@@ -65,25 +71,33 @@ internal sealed class FanService
         var runtimes = new List<FanRuntime>();
         foreach (var rule in rules)
         {
-            var fan = _readings.FirstOrDefault(reading => reading.Id == rule.FanId);
-            if (fan is null)
+            var index = Array.FindIndex(_readings, reading => reading.Id == rule.FanId);
+            if (index < 0)
             {
                 _log?.Invoke($"Правило без вентилятора: {rule.FanId}");
                 continue;
             }
 
+            var fan = _readings[index];
             runtimes.Add(new FanRuntime
             {
                 Rule = rule,
                 Engine = new FanRuleEngine(rule),
                 Fan = fan,
+                Index = index,
                 FanNumber = _msi.FanNumberOf(fan)
             });
         }
         _runtimes = runtimes.ToArray();
         _staticRuntimes = _readings
-            .Where(fan => fan.Controllable)
-            .Select(fan => new FanRuntime { Fan = fan, FanNumber = _msi.FanNumberOf(fan) })
+            .Select((fan, index) => (fan, index))
+            .Where(item => item.fan.Controllable)
+            .Select(item => new FanRuntime
+            {
+                Fan = item.fan,
+                Index = item.index,
+                FanNumber = _msi.FanNumberOf(item.fan)
+            })
             .ToArray();
         ApplyStaticTargets();
     }
@@ -116,6 +130,7 @@ internal sealed class FanService
 
     // Вызывается только на UI-потоке. Worker не изменяет FanReading.
     internal bool ApplyLatest() => _snapshots.ApplyTo(_readings);
+    bool IReadingSnapshotSource.ApplyLatest() => ApplyLatest();
 
     internal Task StopAsync() => _pollLoop.StopAsync();
 
@@ -127,7 +142,6 @@ internal sealed class FanService
         if (lhmCount > 0)
             _lhm!.ReadRpms(rpms.AsSpan(0, lhmCount));
         _msi.ReadRpms(rpms.AsSpan(lhmCount));
-        var changed = _snapshots.Publish();
 
         var now = DateTime.Now;
         foreach (var runtime in _runtimes)
@@ -163,7 +177,7 @@ internal sealed class FanService
             ApplyDecision(runtime, new FanDecision(FanPhase.Boost, true, percent));
         }
 
-        if (changed)
+        if (_snapshots.Publish())
             FansChanged?.Invoke();
     }
 
@@ -182,7 +196,7 @@ internal sealed class FanService
         {
             runtime.Controlling = true;
             runtime.LastPercent = percent;
-            runtime.Fan.Percent = percent;
+            _snapshots.SamplingPercentBuffer[runtime.Index] = percent;
         }
         else
         {
@@ -218,7 +232,7 @@ internal sealed class FanService
         }
 
         runtime.Controlling = false;
-        runtime.Fan.Percent = null;
+        _snapshots.SamplingPercentBuffer[runtime.Index] = null;
         if (!released)
             _log?.Invoke($"Вентилятор {runtime.Fan.DisplayName}: не отпущен: {error}");
     }
@@ -249,6 +263,7 @@ internal sealed class FanService
         internal FanRule? Rule;
         internal FanRuleEngine? Engine;
         internal required FanReading Fan;
+        internal int Index;
         internal int FanNumber = -1;
         internal bool Controlling;
         internal int LastPercent;
