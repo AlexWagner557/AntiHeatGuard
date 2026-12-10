@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/SysTempControl/" />
+  <Folder Name="/SysTempControl/Tests/">
+    <Project Path="SysTempControl/Tests/SysTempControl.Tests.csproj" />
+  </Folder>
+  <Project Path="AntiHeatGuard.Core/AntiHeatGuard.Core.csproj" />
+  <Project Path="SysTempControl/SysTempControl.csproj" />
+</Solution>

@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>SysTempControl</RootNamespace>
+    <PlatformTarget>x64</PlatformTarget>
+    <Description>Ядро Anti Heat Guard: датчики, вентиляторы, правила, настройки, локализация — без UI.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AntiHeatGuard" />
+    <InternalsVisibleTo Include="SysTempControl.Tests" />
+    <InternalsVisibleTo Include="AntiHeatGuard.WinUI" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
+    <PackageReference Include="Microsoft.Management.Infrastructure" Version="3.0.0" />
+  </ItemGroup>
+
+</Project>

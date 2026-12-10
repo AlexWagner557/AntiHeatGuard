@@ -28,5 +28,7 @@ public sealed class SensorReading : IDisplayRow
     float? IDisplayRow.Value => Temperature;
     string IDisplayRow.ValueText => TemperatureText;
     string IDisplayRow.CompactValueText => Temperature is { } value ? $"{value:F1} C" : "—";
-    string IDisplayRow.IconLabel => IconRenderer.TemperatureLabel(Temperature);
+    string IDisplayRow.IconLabel => Temperature is { } value && float.IsFinite(value)
+        ? ((int)MathF.Round(value)).ToString()
+        : "--";
 }

@@ -20,7 +20,9 @@ internal static class Autostart
         // Убираем задачу времён SysTempControl, чтобы не было дублей автозапуска.
         _ = await RunAsync(["/delete", "/tn", LegacyTaskName, "/f"], cancellationToken)
             .ConfigureAwait(false);
-        var result = await RunAsync(ChangeArguments(enable, Application.ExecutablePath), cancellationToken)
+        // Environment.ProcessPath — без привязки к WinForms (ядро используется и WinUI-хостом).
+        var executablePath = Environment.ProcessPath ?? "";
+        var result = await RunAsync(ChangeArguments(enable, executablePath), cancellationToken)
             .ConfigureAwait(false);
         return result.ExitCode == 0 ? null
             : string.IsNullOrWhiteSpace(result.Output) ? $"schtasks: код {result.ExitCode}" : result.Output;
