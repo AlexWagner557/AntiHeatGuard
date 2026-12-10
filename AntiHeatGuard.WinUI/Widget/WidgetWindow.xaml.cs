@@ -26,7 +26,7 @@ public sealed partial class WidgetWindow : Window
 
     private readonly AppWindow _appWindow;
     private readonly OverlappedPresenter _presenter;
-    private IReadOnlyList<SensorReading> _readings = [];
+    private IReadOnlyList<IDisplayRow> _readings = [];
     private WidgetStyle _style = WidgetStyle.Full;
 
     internal event Action? CloseRequested;
@@ -47,15 +47,20 @@ public sealed partial class WidgetWindow : Window
         PlaceBottomRight();
     }
 
-    internal void Update(IReadOnlyList<SensorReading> readings)
+    internal void Update(IReadOnlyList<SensorReading> readings, IReadOnlyList<FanReading> fans)
     {
-        _readings = readings;
-        var enabled = readings.Where(r => r.Enabled).ToArray();
+        _readings = readings.Cast<IDisplayRow>().Concat(fans).ToArray();
+        UpdateRows();
+    }
+
+    private void UpdateRows()
+    {
+        var enabled = _readings.Where(row => row.Enabled).ToArray();
         RebuildItems(enabled);
         ResizeToContent(enabled.Length);
     }
 
-    private void RebuildItems(SensorReading[] enabled)
+    private void RebuildItems(IDisplayRow[] enabled)
     {
         Items.Children.Clear();
         Items.Orientation = _style == WidgetStyle.CompactHorizontal
@@ -63,7 +68,7 @@ public sealed partial class WidgetWindow : Window
 
         foreach (var reading in enabled)
         {
-            var color = TrayIconRenderer.ColorFor(reading.Temperature, reading.Thresholds);
+            var color = TrayIconRenderer.ColorFor(reading.Value, reading.Thresholds);
             var brush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, color.R, color.G, color.B));
             var text = new TextBlock
             {
@@ -78,7 +83,7 @@ public sealed partial class WidgetWindow : Window
                     Text = reading.DisplayName + " — ",
                     Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
                 });
-                text.Inlines.Add(new Run { Text = reading.TemperatureText, Foreground = brush, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+                text.Inlines.Add(new Run { Text = reading.ValueText, Foreground = brush, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
             }
             else
             {
@@ -87,7 +92,7 @@ public sealed partial class WidgetWindow : Window
                     Text = reading.ShortName + " ",
                     Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
                 });
-                text.Inlines.Add(new Run { Text = ((IDisplayRow)reading).CompactValueText, Foreground = brush, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+                text.Inlines.Add(new Run { Text = reading.CompactValueText, Foreground = brush, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
                 if (_style == WidgetStyle.CompactHorizontal && reading != enabled[^1])
                     text.Inlines.Add(new Run
                     {
@@ -126,7 +131,7 @@ public sealed partial class WidgetWindow : Window
     private void SetStyle(WidgetStyle style)
     {
         _style = style;
-        Update(_readings);
+        UpdateRows();
     }
 
     private void StyleFull_Click(object sender, RoutedEventArgs e) => SetStyle(WidgetStyle.Full);

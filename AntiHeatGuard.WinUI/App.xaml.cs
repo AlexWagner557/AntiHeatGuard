@@ -51,7 +51,7 @@ public partial class App : Application
         Sensors.ApplyLatest();
         Fans.ApplyLatest();
         _tray?.Update(Sensors.Readings);
-        _widget?.Update(Sensors.Readings);
+        _widget?.Update(Sensors.Readings, Fans.Readings);
     }
 
     private void ToggleWidget(bool show)
@@ -69,7 +69,7 @@ public partial class App : Application
                 };
             }
             _widget.Activate();
-            _widget.Update(Sensors.Readings);
+            _widget.Update(Sensors.Readings, Fans.Readings);
         }
         else
         {
