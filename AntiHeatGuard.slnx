@@ -4,5 +4,6 @@
     <Project Path="SysTempControl/Tests/SysTempControl.Tests.csproj" />
   </Folder>
   <Project Path="AntiHeatGuard.Core/AntiHeatGuard.Core.csproj" />
+  <Project Path="AntiHeatGuard.WinUI/AntiHeatGuard.WinUI.csproj" />
   <Project Path="SysTempControl/SysTempControl.csproj" />
 </Solution>

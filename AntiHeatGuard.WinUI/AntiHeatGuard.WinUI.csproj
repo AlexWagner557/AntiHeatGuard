@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>AntiHeatGuard.WinUI</RootNamespace>
+    <AssemblyName>AntiHeatGuard.WinUI</AssemblyName>
+    <ApplicationManifest>..\SysTempControl\app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\SysTempControl\Assets\app.ico</ApplicationIcon>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <!-- Без MSIX-пакета и без внешнего рантайма: распакованное self-contained приложение -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PublishAot>false</PublishAot>
+    <Version>2.2.0</Version>
+    <Product>Anti Heat Guard (WinUI 3)</Product>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
+    <ProjectReference Include="..\AntiHeatGuard.Core\AntiHeatGuard.Core.csproj" />
+  </ItemGroup>
+
+</Project>
