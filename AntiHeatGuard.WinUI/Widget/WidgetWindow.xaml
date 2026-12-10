@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="AntiHeatGuard.WinUI.WidgetWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Anti Heat Guard — виджет">
+
+    <Grid x:Name="Root" Padding="12,8">
+        <Grid.ContextFlyout>
+            <MenuFlyout x:Name="WidgetMenu">
+                <MenuFlyoutItem x:Name="StyleFull" Text="Полный" Click="StyleFull_Click" />
+                <MenuFlyoutItem x:Name="StyleCompactH" Text="Компактный — горизонтально" Click="StyleCompactH_Click" />
+                <MenuFlyoutItem x:Name="StyleCompactV" Text="Компактный — вертикально" Click="StyleCompactV_Click" />
+                <MenuFlyoutSeparator />
+                <ToggleMenuFlyoutItem x:Name="TopMostToggle" Text="Поверх окон" Click="TopMost_Click" />
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem Text="Закрыть виджет" Click="CloseWidget_Click" />
+            </MenuFlyout>
+        </Grid.ContextFlyout>
+        <StackPanel x:Name="Items" Orientation="Vertical" Spacing="6" />
+    </Grid>
+</Window>

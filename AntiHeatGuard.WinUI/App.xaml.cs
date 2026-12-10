@@ -15,6 +15,7 @@ public partial class App : Application
     private TrayController? _tray;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(2) };
     private MainWindow? _window;
+    private WidgetWindow? _widget;
 
     public App()
     {
@@ -39,7 +40,7 @@ public partial class App : Application
         Sensors.StartPolling();
         Fans.StartPolling();
 
-        _tray = new TrayController(ShowWindow, ExitApp);
+        _tray = new TrayController(ShowWindow, ToggleWidget, ExitApp);
         Refresh();
         _timer.Tick += (_, _) => Refresh();
         _timer.Start();
@@ -50,6 +51,32 @@ public partial class App : Application
         Sensors.ApplyLatest();
         Fans.ApplyLatest();
         _tray?.Update(Sensors.Readings);
+        _widget?.Update(Sensors.Readings);
+    }
+
+    private void ToggleWidget(bool show)
+    {
+        if (show)
+        {
+            if (_widget is null)
+            {
+                _widget = new WidgetWindow();
+                _widget.CloseRequested += () => ToggleWidget(false);
+                _widget.Closed += (_, _) =>
+                {
+                    _widget = null;
+                    _tray?.SetWidgetChecked(false);
+                };
+            }
+            _widget.Activate();
+            _widget.Update(Sensors.Readings);
+        }
+        else
+        {
+            _widget?.Close();
+            _widget = null;
+        }
+        _tray?.SetWidgetChecked(show);
     }
 
     private void ShowWindow()
@@ -65,6 +92,7 @@ public partial class App : Application
     private void ExitApp()
     {
         _timer.Stop();
+        _widget?.Close();
         _tray?.Dispose();
         _window?.Close();
         Sensors.StopAsync().Wait(TimeSpan.FromSeconds(2));
