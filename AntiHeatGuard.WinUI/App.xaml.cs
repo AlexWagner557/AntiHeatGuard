@@ -19,6 +19,7 @@ public partial class App : Application
     private ISettingsStore _store = null!;
     private IDiagnosticLog _log = null!;
     private Strings _strings = null!;
+    private UiStallMonitor? _uiDiagnostics;
     private ReadingUpdateCoordinator? _readingUpdates;
     private ICoolingModeCoordinator? _cooling;
     private WidgetLifecycleController? _widgets;
@@ -28,6 +29,7 @@ public partial class App : Application
     private DispatcherQueue? _dispatcherQueue;
     private MainWindow? _window;
     private AppShutdownCoordinator? _shutdown;
+    private bool _hardwareReady;
     private bool _exiting;
 
     public App()
@@ -53,10 +55,16 @@ public partial class App : Application
         _store = bootstrap.Store;
         _log = bootstrap.Log;
         _strings = bootstrap.Strings;
+        _uiDiagnostics = new UiStallMonitor(
+            action => _dispatcherQueue.TryEnqueue(() => action()), _log);
+        _uiDiagnostics.SetEnabled(Settings.LoggingEnabled);
 
         // Сначала лёгкий каркас с подписями; аппаратные источники подменят его в этом же окне.
-        _widgets = new WidgetLifecycleController(Settings, WidgetPlaceholderSources.Create(), _store);
+        _widgets = new WidgetLifecycleController(Settings, WidgetPlaceholderSources.Create(), _store,
+            _uiDiagnostics);
         _widgets.SetMode(Settings.Mode);
+        _tray = new TrayController(BuildCommands(), _strings, _uiDiagnostics);
+        Refresh(); // Градусник и базовое меню не ждут обнаружение оборудования.
         _ = InitializeHardwareAsync(bootstrap);
     }
 
@@ -64,13 +72,20 @@ public partial class App : Application
     {
         try
         {
-            _services = await AppComposition.CreateAsync(bootstrap, _dispatcherQueue!);
+            _services = await AppComposition.CreateAsync(bootstrap, _dispatcherQueue!, _uiDiagnostics!);
+            if (_exiting)
+            {
+                await Task.WhenAll(
+                    _services.GetRequiredService<ISensorService>().StopAsync(),
+                    _services.GetRequiredService<IFanService>().StopAsync());
+                return;
+            }
             Sensors = Get<ISensorService>();
             Fans = Get<IFanService>();
             _widgets?.ReplaceSources(Sensors.Readings, Fans.Readings);
 
             _cooling = Get<ICoolingModeCoordinator>();
-            _cooling.Initialize();
+            using (_uiDiagnostics!.Measure("Cooling.Initialize")) _cooling.Initialize();
 
             _monitor = Get<IGroupProfileMonitor>();
             _monitor.MatchChanged += OnGroupMatchChanged;
@@ -82,7 +97,8 @@ public partial class App : Application
             _power.Configure(Settings.Power);
             _power.Start();
 
-            _tray = new TrayController(BuildCommands(), _strings);
+            _hardwareReady = true;
+            RebuildTray();
             _readingUpdates = Get<ReadingUpdateCoordinator>();
             _readingUpdates.ReadingsApplied += Refresh;
             _readingUpdates.Start();
@@ -103,11 +119,22 @@ public partial class App : Application
         SelectSensor, SelectFan, SelectFanMode,
         SetShutdownTimer, SetKeepAwake, ShowWindow, ExitApp);
 
-    private void Refresh() =>
-        _tray?.Update(Sensors.Readings, Fans.Readings, Settings, AppliedMode ?? _cooling!.ManualModeName());
+    private void Refresh()
+    {
+        using var scope = _uiDiagnostics?.Measure("App.Refresh");
+        if (!_hardwareReady)
+        {
+            _tray?.Update(Array.Empty<SensorReading>(), Array.Empty<FanReading>(),
+                Settings, Settings.ActiveProfile);
+            return;
+        }
+        _tray?.Update(Sensors.Readings, Fans.Readings, Settings,
+            AppliedMode ?? _cooling?.ManualModeName() ?? Settings.ActiveProfile);
+    }
 
     private void ShowWindow()
     {
+        if (!_hardwareReady || _exiting) return;
         if (_window is null)
         {
             _window = new MainWindow();
@@ -134,6 +161,14 @@ public partial class App : Application
 
     internal void SelectFanMode(string name)
     {
+        if (!_hardwareReady)
+        {
+            if (ProfileLibrary.Find(Settings.Profiles, name) is null) return;
+            Settings.ActiveProfile = name;
+            SaveSettings();
+            Refresh();
+            return;
+        }
         _cooling?.SelectFanMode(name, _monitor?.CurrentMatch);
         _window?.RefreshFanModes();
         Refresh();
@@ -175,7 +210,7 @@ public partial class App : Application
     private void RebuildTray()
     {
         _tray?.Dispose();
-        _tray = new TrayController(BuildCommands(), _strings);
+        _tray = new TrayController(BuildCommands(), _strings, _uiDiagnostics!);
     }
 
     internal void SetShutdownTimer(int minutes)
@@ -223,6 +258,13 @@ public partial class App : Application
         _widgets?.ApplySettings();
     }
 
+    internal void SetWidgetShadow(bool enabled)
+    {
+        Settings.WidgetShadow = enabled;
+        SaveSettings();
+        _widgets?.ApplySettings();
+    }
+
     internal void SetTransparency(bool enabled)
     {
         Settings.UiTransparency = enabled;
@@ -251,6 +293,7 @@ public partial class App : Application
     {
         Settings.LoggingEnabled = enabled;
         _log.SetEnabled(enabled);
+        _uiDiagnostics?.SetEnabled(enabled);
         SaveSettings();
         if (enabled) Log("Логирование включено");
     }
@@ -298,6 +341,7 @@ public partial class App : Application
     private void ApplyLoadedSettings()
     {
         _log.SetEnabled(Settings.LoggingEnabled);
+        _uiDiagnostics?.SetEnabled(Settings.LoggingEnabled);
         Settings.ApplyTo(Sensors.Readings);
         Settings.ApplyToFans(Fans.Readings);
         _cooling?.Initialize();
@@ -328,8 +372,8 @@ public partial class App : Application
         if (_exiting) return;
         _shutdown ??= new AppShutdownCoordinator(PrepareForExit,
         [
-            ("датчики", () => Sensors.StopAsync()),
-            ("вентиляторы", () => Fans.StopAsync()),
+            ("датчики", () => Sensors?.StopAsync() ?? Task.CompletedTask),
+            ("вентиляторы", () => Fans?.StopAsync() ?? Task.CompletedTask),
             ("группы программ", () => _monitor?.StopAsync() ?? Task.CompletedTask),
             ("настройки", () => _store.FlushAsync()),
             ("журнал", () => _log.StopAsync())
@@ -352,6 +396,7 @@ public partial class App : Application
         _widgets?.CloseForExit();
         _tray?.Dispose();
         _window?.Close();
+        _uiDiagnostics?.Dispose();
     }
 
     private void SaveSettings() => _store.QueueSave(Settings);

@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 namespace SysTempControl.Tests;
 
 public sealed class WidgetViewModelTests
@@ -86,6 +88,18 @@ public sealed class WidgetViewModelTests
     }
 
     [Fact]
+    public void DerivedReadingNotificationsRefreshRowOnlyOnce()
+    {
+        var source = new CountingRow();
+        using var viewModel = new WidgetViewModel([source]);
+        source.ResetValueTextReads();
+
+        source.PublishValue();
+
+        Assert.Equal(1, source.ValueTextReads);
+    }
+
+    [Fact]
     public void ColorScalePreservesEndpointsAndRejectsUnknownValues()
     {
         var thresholds = new[] { 40f, 55f, 70f, 82f, 95f };
@@ -93,5 +107,36 @@ public sealed class WidgetViewModelTests
         Assert.Equal(new DisplayColor(239, 83, 80), DisplayColorScale.ForValue(95, thresholds));
         Assert.Equal(new DisplayColor(117, 117, 117), DisplayColorScale.ForValue(null, thresholds));
         Assert.Equal(new DisplayColor(117, 117, 117), DisplayColorScale.ForValue(float.NaN, thresholds));
+    }
+
+    private sealed class CountingRow : ObservableObject, IDisplayRow
+    {
+        internal int ValueTextReads { get; private set; }
+        public string DisplayName => "CPU";
+        public string ShortName => "CPU";
+        public bool Enabled { get; set; } = true;
+        public float? Value => 52.5f;
+        public float[] Thresholds => [40, 55, 70, 82, 95];
+        public string CompactValueText => "52,5 C";
+        public string IconLabel => "53";
+
+        public string ValueText
+        {
+            get
+            {
+                ValueTextReads++;
+                return "52,5 °C";
+            }
+        }
+
+        internal void ResetValueTextReads() => ValueTextReads = 0;
+
+        internal void PublishValue()
+        {
+            OnPropertyChanged(nameof(IDisplayRow.Value));
+            OnPropertyChanged(nameof(IDisplayRow.ValueText));
+            OnPropertyChanged(nameof(IDisplayRow.CompactValueText));
+            OnPropertyChanged(nameof(IDisplayRow.IconLabel));
+        }
     }
 }

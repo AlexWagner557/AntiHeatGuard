@@ -7,15 +7,17 @@ internal sealed class WidgetLifecycleController
 {
     private readonly AppSettings _settings;
     private readonly ISettingsStore _store;
+    private readonly UiStallMonitor _uiDiagnostics;
     private IDisplayRow[] _sources;
     private WidgetWindow? _widget;
 
     internal WidgetLifecycleController(AppSettings settings,
-        IEnumerable<IDisplayRow> sources, ISettingsStore store)
+        IEnumerable<IDisplayRow> sources, ISettingsStore store, UiStallMonitor uiDiagnostics)
     {
         _settings = settings;
         _sources = sources.ToArray();
         _store = store;
+        _uiDiagnostics = uiDiagnostics;
     }
 
     internal void SetMode(string mode)
@@ -27,6 +29,7 @@ internal sealed class WidgetLifecycleController
     internal void ReplaceSources(IReadOnlyList<SensorReading> sensors,
         IReadOnlyList<FanReading> fans)
     {
+        using var scope = _uiDiagnostics.Measure("Widget.ReplaceSources");
         _sources = sensors.Cast<IDisplayRow>().Concat(fans).ToArray();
         _widget?.ReplaceSources(_sources);
     }
@@ -39,7 +42,7 @@ internal sealed class WidgetLifecycleController
     {
         if (_widget is null)
         {
-            _widget = new WidgetWindow(_sources);
+            _widget = new WidgetWindow(_sources, _uiDiagnostics);
             _widget.PositionChanged += SavePosition;
             _widget.CloseRequested += () => _widget?.HideWidget();
             _widget.Closed += (_, _) => _widget = null;

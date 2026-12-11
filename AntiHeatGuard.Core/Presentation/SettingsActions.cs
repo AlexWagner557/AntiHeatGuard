@@ -7,6 +7,7 @@ internal sealed record SettingsActions(
     Action<string> SetDisplayMode,
     Action<string> SetWidgetStyle,
     Action<bool> SetTopMost,
+    Action<bool> SetWidgetShadow,
     Action<int> SetShutdownTimer,
     Action<string> SetKeepAwake,
     Action<bool, float, int> SetOverheat,

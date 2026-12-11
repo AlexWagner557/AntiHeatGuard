@@ -39,6 +39,25 @@ public sealed class ObservableReadingTests
     }
 
     [Fact]
+    public void FanSnapshotPublishesOneDisplayUpdateForRpmAndPercent()
+    {
+        var snapshots = new FanSnapshots(1);
+        var fan = new FanReading { Id = "fan", DisplayName = "Fan", ShortName = "F" };
+        var properties = new List<string?>();
+        ((INotifyPropertyChanged)fan).PropertyChanged += (_, args) => properties.Add(args.PropertyName);
+        snapshots.SamplingBuffer[0] = 4100;
+        snapshots.SamplingPercentBuffer[0] = 80;
+        snapshots.Publish();
+
+        Assert.True(snapshots.ApplyTo([fan]));
+
+        Assert.Equal(1, properties.Count(name => name == nameof(IDisplayRow.Value)));
+        Assert.Equal(1, properties.Count(name => name == nameof(IDisplayRow.ValueText)));
+        Assert.Equal(1, properties.Count(name => name == nameof(IDisplayRow.CompactValueText)));
+        Assert.Equal(1, properties.Count(name => name == nameof(IDisplayRow.IconLabel)));
+    }
+
+    [Fact]
     public void FanSnapshotTransfersRpmAndPercentTogether()
     {
         var snapshots = new FanSnapshots(1);

@@ -35,15 +35,22 @@ internal sealed class GroupsPanel : UserControl
 
         var left = new StackPanel { Spacing = 10, MinWidth = 240 };
         left.Children.Add(_selector);
-        var manage = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var manage = new Grid { ColumnSpacing = 8 };
+        manage.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        manage.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        manage.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        manage.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var add = new Button { Content = "Добавить", MinWidth = 100 };
         add.Click += (_, _) => AddGroup();
         _delete.Click += (_, _) => DeleteGroup();
         _up.Click += (_, _) => MoveGroup(-1);
         _down.Click += (_, _) => MoveGroup(1);
         manage.Children.Add(add);
+        Grid.SetColumn(_delete, 1);
         manage.Children.Add(_delete);
+        Grid.SetColumn(_up, 2);
         manage.Children.Add(_up);
+        Grid.SetColumn(_down, 3);
         manage.Children.Add(_down);
         left.Children.Add(manage);
         left.Children.Add(new TextBlock

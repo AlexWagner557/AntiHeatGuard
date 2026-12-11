@@ -61,7 +61,6 @@ internal static class AcrylicAppearance
             base.OnDefaultSystemBackdropConfigurationChanged(target, xamlRoot);
             if (_configuration is null || _controller is null) return;
             _configuration.IsInputActive = true;
-            // После смены фокуса контроллер получает конфигурацию заново и не ослабляет акцент.
             _controller.SetSystemBackdropConfiguration(_configuration);
         }
 

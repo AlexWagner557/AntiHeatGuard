@@ -59,7 +59,9 @@ public sealed class WidgetRowViewModel : ObservableObject, IDisposable
 
     private void OnSourceChanged(object? sender, PropertyChangedEventArgs args)
     {
-        if (args.PropertyName is not nameof(IDisplayRow.Enabled)) RefreshValue();
+        // Модель публикует несколько вычисляемых подписей; Value — единый сигнал нового кадра.
+        if (string.IsNullOrEmpty(args.PropertyName)
+            || args.PropertyName == nameof(IDisplayRow.Value)) RefreshValue();
     }
 
     public void Dispose() => Source.PropertyChanged -= OnSourceChanged;

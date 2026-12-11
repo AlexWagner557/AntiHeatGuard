@@ -35,10 +35,7 @@ internal sealed class FanSnapshots(int count)
         if (ReferenceEquals(values, _applied)) return false;
 
         for (var index = 0; index < values.Rpms.Length; index++)
-        {
-            readings[index].Rpm = values.Rpms[index];
-            readings[index].Percent = values.Percents[index];
-        }
+            readings[index].UpdateValues(values.Rpms[index], values.Percents[index]);
         _applied = values;
         return true;
     }

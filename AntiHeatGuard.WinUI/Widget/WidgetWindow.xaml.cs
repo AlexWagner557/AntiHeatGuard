@@ -17,21 +17,25 @@ public sealed partial class WidgetWindow : Window
 {
     private const int FullWidth = 300;
     private const int FullRowHeight = 36;
+    private const int SurfaceCornerRadius = 8;
 
     private readonly IntPtr _hwnd;
     private readonly AppWindow _appWindow;
+    private readonly UiStallMonitor _uiDiagnostics;
     private readonly OverlappedPresenter _presenter;
     private readonly DispatcherTimer _positionSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private readonly DispatcherTimer _resizeTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
     private AppSettings? _settings;
     private bool _positionRestored;
+    private bool _contentSizeInitialized;
     private bool _allowClose;
 
     internal event Action? CloseRequested;
     internal event Action? PositionChanged;
 
-    public WidgetWindow(IEnumerable<IDisplayRow> sources)
+    internal WidgetWindow(IEnumerable<IDisplayRow> sources, UiStallMonitor uiDiagnostics)
     {
+        _uiDiagnostics = uiDiagnostics;
         ViewModel = new WidgetViewModel(sources);
         InitializeComponent();
         Root.DataContext = ViewModel;
@@ -47,7 +51,7 @@ public sealed partial class WidgetWindow : Window
         _presenter.IsAlwaysOnTop = true;
         _presenter.Restore();
 
-        ConfigureWindow(_hwnd);
+        ConfigureWindow(_hwnd, true);
         _appWindow.Closing += OnAppWindowClosing;
         _appWindow.Changed += OnAppWindowChanged;
         _positionSaveTimer.Tick += (_, _) => SavePosition();
@@ -69,6 +73,7 @@ public sealed partial class WidgetWindow : Window
 
     internal void ApplySettings(AppSettings settings)
     {
+        using var scope = _uiDiagnostics.Measure("Widget.ApplySettings");
         _settings = settings;
         if (!_positionRestored)
         {
@@ -77,9 +82,13 @@ public sealed partial class WidgetWindow : Window
         }
 
         ViewModel.SetLayout(settings.WidgetStyle);
+        WidgetContent.Padding = ViewModel.IsHorizontal
+            ? new Thickness(10, 4, 10, 4)
+            : new Thickness(12, 8, 12, 8);
         _presenter.IsAlwaysOnTop = settings.WidgetTopMost;
+        ConfigureWindow(_hwnd, settings.WidgetShadow);
         SystemBackdrop = settings.UiTransparency ? AcrylicAppearance.CreateBackdrop(settings) : null;
-        Root.Background = settings.UiTransparency
+        SurfaceBorder.Background = settings.UiTransparency
             ? new SolidColorBrush(Microsoft.UI.Colors.Transparent)
             : new SolidColorBrush(Windows.UI.Color.FromArgb(242, 31, 31, 31));
         ResizeToContent();
@@ -87,9 +96,10 @@ public sealed partial class WidgetWindow : Window
 
     internal void ShowWidget()
     {
+        using var scope = _uiDiagnostics.Measure("Widget.Show");
         _appWindow.Show();
         Activate();
-        ConfigureWindow(_hwnd);
+        ConfigureWindow(_hwnd, _settings?.WidgetShadow ?? true);
         ResizeToContent();
     }
 
@@ -126,8 +136,10 @@ public sealed partial class WidgetWindow : Window
 
     private void OnRowPropertyChanged(object? sender, PropertyChangedEventArgs args)
     {
-        if (args.PropertyName is nameof(WidgetRowViewModel.CompactValueText)
-            or nameof(WidgetRowViewModel.ShortName)) RequestResize();
+        // Полный вид имеет фиксированную геометрию и не требует Measure при каждом показании.
+        if (ViewModel.Layout != WidgetLayout.Full
+            && (args.PropertyName is nameof(WidgetRowViewModel.CompactValueText)
+                or nameof(WidgetRowViewModel.ShortName))) RequestResize();
     }
 
     private void RequestResize()
@@ -139,6 +151,8 @@ public sealed partial class WidgetWindow : Window
 
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
+        if (args.DidSizeChange && _settings?.WidgetShadow == false)
+            UpdateWindowRegion();
         if (!_positionRestored || !args.DidPositionChange) return;
         _positionSaveTimer.Stop();
         _positionSaveTimer.Start();
@@ -169,31 +183,41 @@ public sealed partial class WidgetWindow : Window
 
     private void ResizeToContent()
     {
+        using var scope = _uiDiagnostics.Measure("Widget.ResizeToContent");
         _resizeTimer.Stop();
         var scale = Root.XamlRoot?.RasterizationScale ?? 1.0;
         int width;
         int height;
         if (ViewModel.Layout == WidgetLayout.Full)
         {
-            width = FullWidth;
+            // AppWindow.Resize принимает физические пиксели: иначе при масштабе
+            // Windows 125–150 % правая колонка значений обрезается.
+            width = (int)Math.Ceiling(FullWidth * scale);
             height = (int)Math.Ceiling((16 + Math.Max(1, ViewModel.Rows.Count) * FullRowHeight) * scale);
         }
         else
         {
-            var items = ViewModel.IsHorizontal ? HorizontalItems : VerticalItems;
+            var horizontal = ViewModel.IsHorizontal;
+            var items = horizontal ? HorizontalItems : VerticalItems;
+            var horizontalPadding = horizontal ? 20 : 24;
+            var verticalPadding = horizontal ? 8 : 16;
+            var minimumHeight = horizontal ? 36 : 44;
             items.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-            width = Math.Max(120, (int)Math.Ceiling((items.DesiredSize.Width + 24) * scale));
-            height = Math.Max(44, (int)Math.Ceiling((items.DesiredSize.Height + 16) * scale));
+            width = Math.Max(120, (int)Math.Ceiling((items.DesiredSize.Width + horizontalPadding) * scale));
+            height = Math.Max(minimumHeight,
+                (int)Math.Ceiling((items.DesiredSize.Height + verticalPadding) * scale));
         }
 
         var current = _appWindow.Size;
-        if (current.Width != width || current.Height != height)
-            _appWindow.Resize(new SizeInt32(width, height));
-        KeepInsideWorkArea(width, height);
+        var sizeChanged = current.Width != width || current.Height != height;
+        if (sizeChanged) _appWindow.Resize(new SizeInt32(width, height));
+        if (sizeChanged || !_contentSizeInitialized) KeepInsideWorkArea(width, height);
+        _contentSizeInitialized = true;
     }
 
     private void KeepInsideWorkArea(int width, int height)
     {
+        using var scope = _uiDiagnostics.Measure("Widget.KeepInsideWorkArea");
         var area = DisplayArea.GetFromWindowId(_appWindow.Id, DisplayAreaFallback.Primary);
         if (area is null) return;
         var work = area.WorkArea;
@@ -209,7 +233,10 @@ public sealed partial class WidgetWindow : Window
     private void RestorePosition(AppSettings settings)
     {
         _presenter.Restore();
-        _appWindow.Resize(new SizeInt32(FullWidth, 240));
+        var scale = Root.XamlRoot?.RasterizationScale ?? 1.0;
+        var width = (int)Math.Ceiling(FullWidth * scale);
+        var height = (int)Math.Ceiling(240 * scale);
+        _appWindow.Resize(new SizeInt32(width, height));
         if (settings.WidgetLeft != -1 && settings.WidgetTop != -1)
         {
             _appWindow.Move(new PointInt32(settings.WidgetLeft, settings.WidgetTop));
@@ -220,8 +247,8 @@ public sealed partial class WidgetWindow : Window
         if (area is null) return;
         var work = area.WorkArea;
         _appWindow.Move(new PointInt32(
-            work.X + work.Width - FullWidth - 24,
-            work.Y + work.Height - 240 - 24));
+            work.X + work.Width - width - 24,
+            work.Y + work.Height - height - 24));
     }
 
     private void OnDragStart(object sender, PointerRoutedEventArgs e)
@@ -229,11 +256,13 @@ public sealed partial class WidgetWindow : Window
         var point = e.GetCurrentPoint(Root);
         if (!point.Properties.IsLeftButtonPressed) return;
         ReleaseCapture();
-        SendMessage(_hwnd, WmNcLButtonDown, HtCaption, IntPtr.Zero);
+        // Не ждём завершения системного drag-цикла в обработчике XAML.
+        PostMessage(_hwnd, WmNcLButtonDown, HtCaption, IntPtr.Zero);
     }
 
-    private static void ConfigureWindow(IntPtr hwnd)
+    private void ConfigureWindow(IntPtr hwnd, bool shadowEnabled)
     {
+        using var scope = _uiDiagnostics.Measure("Widget.ConfigureWindow");
         const int exStyle = -20;
         const long appWindow = 0x00040000;
         const long toolWindow = 0x00000080;
@@ -246,20 +275,39 @@ public sealed partial class WidgetWindow : Window
         var normalStyle = GetWindowLongPtr(hwnd, windowStyle).ToInt64();
         SetWindowLongPtr(hwnd, windowStyle, new IntPtr((normalStyle & ~frameStyles) | popup));
 
-        var cornerPreference = 2;
+        // DWM рисует тень снаружи HWND и не требует прозрачного запаса внутри окна.
+        var systemShadow = shadowEnabled;
+        if (!shadowEnabled) SetWindowRgn(hwnd, IntPtr.Zero, true);
+        var cornerPreference = shadowEnabled ? 2 : 1; // ROUND / DONOTROUND
         DwmSetWindowAttribute(hwnd, 33, ref cornerPreference, sizeof(int));
-        // Безрамочному виджету не нужна системная тень неклиентской области.
         const int ncRenderingPolicy = 2;
-        var ncRenderingDisabled = 1;
-        DwmSetWindowAttribute(hwnd, ncRenderingPolicy, ref ncRenderingDisabled, sizeof(int));
+        var ncRendering = systemShadow ? 2 : 1; // DWMNCRP_ENABLED / DISABLED
+        DwmSetWindowAttribute(hwnd, ncRenderingPolicy, ref ncRendering, sizeof(int));
         const int allowNcPaint = 4;
-        var ncPaintDisabled = 0;
-        DwmSetWindowAttribute(hwnd, allowNcPaint, ref ncPaintDisabled, sizeof(int));
+        var ncPaint = systemShadow ? 1 : 0;
+        DwmSetWindowAttribute(hwnd, allowNcPaint, ref ncPaint, sizeof(int));
+        var margins = new Margins { Bottom = systemShadow ? 1 : 0 };
+        DwmExtendFrameIntoClientArea(hwnd, ref margins);
         var darkMode = 1;
         DwmSetWindowAttribute(hwnd, 20, ref darkMode, sizeof(int));
         var noBorder = unchecked((int)0xFFFFFFFE);
         DwmSetWindowAttribute(hwnd, 34, ref noBorder, sizeof(int));
         SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020);
+        if (shadowEnabled) SetWindowRgn(hwnd, IntPtr.Zero, true);
+        else UpdateWindowRegion();
+    }
+
+    private void UpdateWindowRegion()
+    {
+        using var scope = _uiDiagnostics.Measure("Widget.UpdateWindowRegion");
+        if (!GetWindowRect(_hwnd, out var rect)) return;
+        var scale = Root.XamlRoot?.RasterizationScale ?? 1.0;
+        var diameter = Math.Max(2, (int)Math.Ceiling(SurfaceCornerRadius * 2 * scale));
+        var region = CreateRoundRectRgn(0, 0,
+            rect.Right - rect.Left + 1, rect.Bottom - rect.Top + 1, diameter, diameter);
+        if (region == IntPtr.Zero) return;
+        // После успеха HRGN принадлежит окну; освобождать его вручную нельзя.
+        if (SetWindowRgn(_hwnd, region, true) == 0) DeleteObject(region);
     }
 
     private const int WmNcLButtonDown = 0x00A1;
@@ -272,7 +320,7 @@ public sealed partial class WidgetWindow : Window
     private static extern bool ShowWindow(IntPtr hWnd, int command);
 
     [DllImport("user32.dll")]
-    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+    private static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int index);
@@ -286,4 +334,38 @@ public sealed partial class WidgetWindow : Window
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref Margins margins);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hWnd, out NativeRect rect);
+
+    [DllImport("user32.dll")]
+    private static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool redraw);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateRoundRectRgn(
+        int left, int top, int right, int bottom, int width, int height);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr hObject);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Margins
+    {
+        internal int Left;
+        internal int Right;
+        internal int Top;
+        internal int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        internal int Left;
+        internal int Top;
+        internal int Right;
+        internal int Bottom;
+    }
 }

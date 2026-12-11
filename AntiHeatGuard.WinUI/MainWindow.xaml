@@ -183,6 +183,15 @@
                                     <ToggleSwitch Grid.Column="1" x:Name="TopMostToggle" Style="{StaticResource CompactToggleStyle}"
                                                   IsOn="{Binding TopMost, Mode=TwoWay}" />
                                 </Grid>
+                                <Border Style="{StaticResource DividerStyle}" />
+                                <Grid MinHeight="76" Padding="18,12" ColumnDefinitions="*,Auto">
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Тень виджета" Style="{StaticResource RowTitleStyle}" />
+                                        <TextBlock Text="Показывать системную тень вокруг окна виджета" Style="{StaticResource RowDescriptionStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch Grid.Column="1" x:Name="WidgetShadowToggle" Style="{StaticResource CompactToggleStyle}"
+                                                  IsOn="{Binding Shadow, Mode=TwoWay}" />
+                                </Grid>
                             </StackPanel>
                         </Border>
                     </StackPanel>

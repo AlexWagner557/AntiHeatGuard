@@ -12,6 +12,7 @@ internal sealed class TrayController : IDisposable
     private readonly TrayIconCollection _icons;
     private readonly TrayMenuCommands _commands;
     private readonly Strings _strings;
+    private readonly UiStallMonitor _uiDiagnostics;
     private readonly List<ToggleMenuFlyoutItem> _sensorItems = [];
     private readonly List<ToggleMenuFlyoutItem> _fanItems = [];
     private readonly List<(string Name, ToggleMenuFlyoutItem Item)> _modeItems = [];
@@ -21,18 +22,20 @@ internal sealed class TrayController : IDisposable
     private MenuFlyoutItem? _cancelTimer;
     private bool _built;
 
-    internal TrayController(TrayMenuCommands commands, Strings strings)
+    internal TrayController(TrayMenuCommands commands, Strings strings, UiStallMonitor uiDiagnostics)
     {
         _commands = commands;
         _strings = strings;
+        _uiDiagnostics = uiDiagnostics;
         NativeMenuTheme.ApplySystem();
         _menu = new MenuFlyout();
-        _icons = new TrayIconCollection(_menu);
+        _icons = new TrayIconCollection(_menu, uiDiagnostics);
     }
 
     internal void Update(IReadOnlyList<SensorReading> readings, IReadOnlyList<FanReading> fans,
         AppSettings settings, string appliedMode)
     {
+        using var scope = _uiDiagnostics.Measure("Tray.Update");
         if (!_built)
         {
             BuildMenu(readings, fans, settings, appliedMode);
@@ -164,33 +167,50 @@ internal sealed class TrayController : IDisposable
             var label = occurrence == 1 ? reading.DisplayName : $"{reading.DisplayName} ({occurrence})";
             if (reading.Temperature is not null)
                 label = $"{label} — {reading.TemperatureText}";
-            _sensorItems[i].Text = label;
-            _sensorItems[i].IsChecked = reading.Enabled;
+            if (_sensorItems[i].Text != label) _sensorItems[i].Text = label;
+            if (_sensorItems[i].IsChecked != reading.Enabled)
+                _sensorItems[i].IsChecked = reading.Enabled;
         }
     }
 
     private void UpdateFanItems(IReadOnlyList<FanReading> fans)
     {
         for (var i = 0; i < fans.Count && i < _fanItems.Count; i++)
-            _fanItems[i].IsChecked = fans[i].Enabled;
+            if (_fanItems[i].IsChecked != fans[i].Enabled)
+                _fanItems[i].IsChecked = fans[i].Enabled;
     }
 
     private void UpdateModeItems(string appliedMode)
     {
         if (_modeParent is not null)
-            _modeParent.Text = _strings.T("menu.modeCurrent", _strings.ModeName(appliedMode));
+        {
+            var text = _strings.T("menu.modeCurrent", _strings.ModeName(appliedMode));
+            if (_modeParent.Text != text) _modeParent.Text = text;
+        }
         foreach (var (name, item) in _modeItems)
-            item.IsChecked = appliedMode == name;
+        {
+            var isChecked = appliedMode == name;
+            if (item.IsChecked != isChecked) item.IsChecked = isChecked;
+        }
     }
 
     private void UpdatePowerItems(PowerSettings power)
     {
         if (_shutdownParent is not null)
-            _shutdownParent.Text = ShutdownLabel(power);
+        {
+            var text = ShutdownLabel(power);
+            if (_shutdownParent.Text != text) _shutdownParent.Text = text;
+        }
         if (_cancelTimer is not null)
-            _cancelTimer.IsEnabled = power.ShutdownAt is not null;
+        {
+            var enabled = power.ShutdownAt is not null;
+            if (_cancelTimer.IsEnabled != enabled) _cancelTimer.IsEnabled = enabled;
+        }
         foreach (var (mode, item) in _awakeItems)
-            item.IsChecked = power.KeepAwake == mode;
+        {
+            var isChecked = power.KeepAwake == mode;
+            if (item.IsChecked != isChecked) item.IsChecked = isChecked;
+        }
     }
 
     private string ShutdownLabel(PowerSettings power) => power.ShutdownAt is { } at

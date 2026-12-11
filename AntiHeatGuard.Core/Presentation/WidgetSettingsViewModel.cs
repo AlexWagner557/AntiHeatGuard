@@ -6,6 +6,7 @@ public sealed class WidgetSettingsViewModel : ObservableObject
     private string _displayMode = "Tray";
     private string _widgetStyle = "Full";
     private bool _topMost = true;
+    private bool _shadow = true;
     private bool _loading;
 
     internal WidgetSettingsViewModel(SettingsActions actions) => _actions = actions;
@@ -40,6 +41,16 @@ public sealed class WidgetSettingsViewModel : ObservableObject
         }
     }
 
+    public bool Shadow
+    {
+        get => _shadow;
+        set
+        {
+            if (!SetProperty(ref _shadow, value) || _loading) return;
+            _actions.SetWidgetShadow(value);
+        }
+    }
+
     internal void Load(AppSettings settings)
     {
         _loading = true;
@@ -51,6 +62,7 @@ public sealed class WidgetSettingsViewModel : ObservableObject
             var style => style
         };
         TopMost = settings.WidgetTopMost;
+        Shadow = settings.WidgetShadow;
         _loading = false;
     }
 }

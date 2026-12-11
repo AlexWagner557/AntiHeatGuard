@@ -6,7 +6,9 @@
     xmlns:local="using:AntiHeatGuard.WinUI"
     Title="Anti Heat Guard — виджет">
 
-    <Grid x:Name="Root" Padding="12,8">
+    <Grid x:Name="Root" Background="Transparent">
+        <Border x:Name="SurfaceBorder" CornerRadius="8">
+            <Grid x:Name="WidgetContent" Padding="12,8">
     <Grid.Resources>
         <local:BoolToVisibilityConverter x:Key="BoolToVisibility" />
         <local:DisplayColorBrushConverter x:Key="DisplayColorBrush" />
@@ -75,5 +77,7 @@
                 <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
             </ItemsControl.ItemsPanel>
         </ItemsControl>
+            </Grid>
+        </Border>
     </Grid>
 </Window>

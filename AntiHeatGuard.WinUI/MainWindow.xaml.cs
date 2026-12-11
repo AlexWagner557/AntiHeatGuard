@@ -24,7 +24,7 @@ public sealed partial class MainWindow : Window
         _app = (App)Application.Current;
         _pages = new SettingsPagesViewModel(_app.Settings, new SettingsActions(
             _app.ChangeLanguage, _app.SetLogging, _app.SetDisplayMode, _app.SetWidgetStyle,
-            _app.SetTopMost, _app.SetShutdownTimer, _app.SetKeepAwake, _app.SetOverheat,
+            _app.SetTopMost, _app.SetWidgetShadow, _app.SetShutdownTimer, _app.SetKeepAwake, _app.SetOverheat,
             _app.SetTransparency, _app.SetAccentTint, _app.SetAccentOnly));
         GeneralPage.DataContext = _pages.General;
         WidgetPage.DataContext = _pages.Widget;
@@ -39,7 +39,7 @@ public sealed partial class MainWindow : Window
         ConfigureWindow();
         ReloadSettings();
         ApplyAppearance(_app.Settings);
-        VersionText.Text = $"Версия {GetType().Assembly.GetName().Version?.ToString(3) ?? "3.0.0"}";
+        VersionText.Text = $"Версия {GetType().Assembly.GetName().Version?.ToString(3) ?? "3.0.1"}";
         _loading = false;
         _ = LoadAutostartAsync();
     }

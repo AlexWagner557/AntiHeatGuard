@@ -9,15 +9,17 @@ internal sealed class ReadingUpdateCoordinator : IDisposable
     private readonly IReadingSnapshotSource _sensors;
     private readonly IReadingSnapshotSource _fans;
     private readonly Action<Action> _enqueue;
+    private readonly UiStallMonitor? _uiDiagnostics;
     private int _pending;
     private bool _started;
 
     internal ReadingUpdateCoordinator(IReadingSnapshotSource sensors, IReadingSnapshotSource fans,
-        Action<Action> enqueue)
+        Action<Action> enqueue, UiStallMonitor? uiDiagnostics = null)
     {
         _sensors = sensors;
         _fans = fans;
         _enqueue = enqueue;
+        _uiDiagnostics = uiDiagnostics;
     }
 
     internal event Action? ReadingsApplied;
@@ -39,8 +41,9 @@ internal sealed class ReadingUpdateCoordinator : IDisposable
     private void ApplyPending()
     {
         Volatile.Write(ref _pending, 0);
-        var changed = _sensors.ApplyLatest();
-        changed |= _fans.ApplyLatest();
+        bool changed;
+        using (_uiDiagnostics?.Measure("Sensors.ApplyLatest")) changed = _sensors.ApplyLatest();
+        using (_uiDiagnostics?.Measure("Fans.ApplyLatest")) changed |= _fans.ApplyLatest();
         if (changed) ReadingsApplied?.Invoke();
     }
 

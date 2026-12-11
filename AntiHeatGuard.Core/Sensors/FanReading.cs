@@ -45,6 +45,21 @@ public sealed class FanReading : ObservableObject, IDisplayRow
         set => SetProperty(ref _enabled, value);
     }
 
+    /// <summary>Применяет один снимок вентилятора без промежуточного кадра и повторных уведомлений.</summary>
+    internal void UpdateValues(float? rpm, float? percent)
+    {
+        var rpmChanged = !Nullable.Equals(_rpm, rpm);
+        var percentChanged = !Nullable.Equals(_percent, percent);
+        if (!rpmChanged && !percentChanged) return;
+
+        _rpm = rpm;
+        _percent = percent;
+        if (rpmChanged) OnPropertyChanged(nameof(Rpm));
+        if (percentChanged) OnPropertyChanged(nameof(Percent));
+        NotifyValueChanged();
+        if (rpmChanged) OnPropertyChanged(nameof(RpmText));
+    }
+
     public string RpmText => Rpm is { } value ? $"{value:F0} RPM" : "—";
 
     float[] IDisplayRow.Thresholds => RpmThresholds;

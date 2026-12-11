@@ -186,10 +186,16 @@ public sealed class SettingsTests : IDisposable
     {
         var settings = new AppSettings();
 
-        settings.CopyFrom(new AppSettings { UiAccent = "#F59E42", UiAccentOnly = true });
+        settings.CopyFrom(new AppSettings
+        {
+            UiAccent = "#F59E42",
+            UiAccentOnly = true,
+            WidgetShadow = false
+        });
 
         Assert.Equal("#F59E42", settings.UiAccent);
         Assert.True(settings.UiAccentOnly);
+        Assert.False(settings.WidgetShadow);
     }
 
     public void Dispose() => Directory.Delete(_temp, recursive: true);

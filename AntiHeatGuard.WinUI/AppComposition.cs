@@ -29,7 +29,7 @@ internal static class AppComposition
     }
 
     internal static async Task<ServiceProvider> CreateAsync(
-        AppBootstrap bootstrap, DispatcherQueue dispatcher)
+        AppBootstrap bootstrap, DispatcherQueue dispatcher, UiStallMonitor uiDiagnostics)
     {
         var settings = bootstrap.Settings;
         var strings = bootstrap.Strings;
@@ -55,11 +55,12 @@ internal static class AppComposition
         services.AddSingleton(sensors.Readings);
         services.AddSingleton(fans.Readings);
 
+        services.AddSingleton(uiDiagnostics);
         services.AddSingleton<ICoolingModeCoordinator, CoolingModeCoordinator>();
         services.AddSingleton<IGroupProfileMonitor, GroupProfileMonitor>();
         services.AddSingleton<IPowerService, PowerService>();
         services.AddSingleton(new ReadingUpdateCoordinator(sensors, fans,
-            action => dispatcher.TryEnqueue(() => action())));
+            action => dispatcher.TryEnqueue(() => action()), uiDiagnostics));
 
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
     }

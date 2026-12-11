@@ -9,6 +9,7 @@ public sealed class AppSettings
     public int WidgetLeft { get; set; } = -1;
     public int WidgetTop { get; set; } = -1;
     public bool WidgetTopMost { get; set; } = true;
+    public bool WidgetShadow { get; set; } = true;
     public string WidgetStyle { get; set; } = "Full";
     public bool LoggingEnabled { get; set; }
     public string Language { get; set; } = "ru";
@@ -39,6 +40,7 @@ public sealed class AppSettings
         WidgetLeft = source.WidgetLeft;
         WidgetTop = source.WidgetTop;
         WidgetTopMost = source.WidgetTopMost;
+        WidgetShadow = source.WidgetShadow;
         WidgetStyle = source.WidgetStyle;
         LoggingEnabled = source.LoggingEnabled;
         Language = source.Language;
