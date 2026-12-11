@@ -5,12 +5,10 @@ internal sealed class GroupsEditorState
 {
     private readonly IReadOnlyList<string> _modeNames;
 
-    internal GroupsEditorState(IReadOnlyList<ProfileGroup> groups, IReadOnlyList<CoolingProfile> profiles,
-        IReadOnlyList<StaticPreset> presets)
+    internal GroupsEditorState(IReadOnlyList<ProfileGroup> groups, IReadOnlyList<CoolingProfile> profiles)
     {
         Items = groups.Select(Clone).ToList();
-        _modeNames = profiles.Select(profile => profile.Name)
-            .Concat(presets.Select(preset => preset.Name)).ToArray();
+        _modeNames = profiles.Select(profile => profile.Name).ToArray();
     }
 
     internal List<ProfileGroup> Items { get; }

@@ -30,9 +30,9 @@ public sealed partial class WidgetWindow : Window
     internal event Action? CloseRequested;
     internal event Action? PositionChanged;
 
-    public WidgetWindow(IReadOnlyList<SensorReading> readings, IReadOnlyList<FanReading> fans)
+    public WidgetWindow(IEnumerable<IDisplayRow> sources)
     {
-        ViewModel = new WidgetViewModel(readings.Cast<IDisplayRow>().Concat(fans));
+        ViewModel = new WidgetViewModel(sources);
         InitializeComponent();
         Root.DataContext = ViewModel;
 
@@ -42,8 +42,10 @@ public sealed partial class WidgetWindow : Window
         _presenter = (OverlappedPresenter)_appWindow.Presenter;
         _presenter.SetBorderAndTitleBar(false, false);
         _presenter.IsResizable = false;
+        _presenter.IsMaximizable = false;
+        _presenter.IsMinimizable = false;
         _presenter.IsAlwaysOnTop = true;
-        SystemBackdrop = new DesktopAcrylicBackdrop();
+        _presenter.Restore();
 
         ConfigureWindow(_hwnd);
         _appWindow.Closing += OnAppWindowClosing;
@@ -53,10 +55,17 @@ public sealed partial class WidgetWindow : Window
         ViewModel.Rows.CollectionChanged += OnRowsChanged;
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         foreach (var row in ViewModel.Rows) row.PropertyChanged += OnRowPropertyChanged;
+        Root.Loaded += (_, _) => ResizeToContent();
         Root.PointerPressed += OnDragStart;
     }
 
     public WidgetViewModel ViewModel { get; }
+
+    internal void ReplaceSources(IEnumerable<IDisplayRow> sources)
+    {
+        ViewModel.ReplaceSources(sources);
+        RequestResize();
+    }
 
     internal void ApplySettings(AppSettings settings)
     {
@@ -69,6 +78,10 @@ public sealed partial class WidgetWindow : Window
 
         ViewModel.SetLayout(settings.WidgetStyle);
         _presenter.IsAlwaysOnTop = settings.WidgetTopMost;
+        SystemBackdrop = settings.UiTransparency ? AcrylicAppearance.CreateBackdrop(settings) : null;
+        Root.Background = settings.UiTransparency
+            ? new SolidColorBrush(Microsoft.UI.Colors.Transparent)
+            : new SolidColorBrush(Windows.UI.Color.FromArgb(242, 31, 31, 31));
         ResizeToContent();
     }
 
@@ -195,6 +208,7 @@ public sealed partial class WidgetWindow : Window
 
     private void RestorePosition(AppSettings settings)
     {
+        _presenter.Restore();
         _appWindow.Resize(new SizeInt32(FullWidth, 240));
         if (settings.WidgetLeft != -1 && settings.WidgetTop != -1)
         {
@@ -227,12 +241,20 @@ public sealed partial class WidgetWindow : Window
         SetWindowLongPtr(hwnd, exStyle, new IntPtr((style & ~appWindow) | toolWindow));
 
         const int windowStyle = -16;
-        const long bordered = 0x00800000 | 0x00400000 | 0x00040000;
+        const long frameStyles = 0x00FF0000;
+        const long popup = 0x80000000;
         var normalStyle = GetWindowLongPtr(hwnd, windowStyle).ToInt64();
-        SetWindowLongPtr(hwnd, windowStyle, new IntPtr(normalStyle & ~bordered));
+        SetWindowLongPtr(hwnd, windowStyle, new IntPtr((normalStyle & ~frameStyles) | popup));
 
         var cornerPreference = 2;
         DwmSetWindowAttribute(hwnd, 33, ref cornerPreference, sizeof(int));
+        // Безрамочному виджету не нужна системная тень неклиентской области.
+        const int ncRenderingPolicy = 2;
+        var ncRenderingDisabled = 1;
+        DwmSetWindowAttribute(hwnd, ncRenderingPolicy, ref ncRenderingDisabled, sizeof(int));
+        const int allowNcPaint = 4;
+        var ncPaintDisabled = 0;
+        DwmSetWindowAttribute(hwnd, allowNcPaint, ref ncPaintDisabled, sizeof(int));
         var darkMode = 1;
         DwmSetWindowAttribute(hwnd, 20, ref darkMode, sizeof(int));
         var noBorder = unchecked((int)0xFFFFFFFE);

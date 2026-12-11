@@ -53,7 +53,7 @@ wx, wy, ww, wh = 20, 20, 600, 540
 rr([wx, wy, wx + ww, wy + wh], 14, fill=(17, 24, 39, 255), outline=BORDER, width=1)
 
 # заголовок с иконкой-щитом
-icon = Image.open(r"C:\Projects\C#\TrayTempMonitor\SysTempControl\SysTempControl\Assets\app.png").resize((30, 30), Image.LANCZOS)
+icon = Image.open(r"C:\Projects\C#\TrayTempMonitor\SysTempControl\AntiHeatGuard.WinForms\Assets\app.png").resize((30, 30), Image.LANCZOS)
 img.paste(icon, (wx + 16, wy + 12), icon)
 text(wx + 56, wy + 16, "Anti Heat Guard — настройки", 17, INK)
 

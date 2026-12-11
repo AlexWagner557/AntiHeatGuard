@@ -14,7 +14,6 @@ internal sealed class TrayController : IDisposable
     private readonly Strings _strings;
     private readonly List<ToggleMenuFlyoutItem> _sensorItems = [];
     private readonly List<ToggleMenuFlyoutItem> _fanItems = [];
-    private readonly List<ToggleMenuFlyoutItem> _ruleItems = [];
     private readonly List<(string Name, ToggleMenuFlyoutItem Item)> _modeItems = [];
     private readonly List<(string Mode, ToggleMenuFlyoutItem Item)> _awakeItems = [];
     private MenuFlyoutSubItem? _modeParent;
@@ -42,7 +41,6 @@ internal sealed class TrayController : IDisposable
 
         UpdateSensorItems(readings);
         UpdateFanItems(fans);
-        UpdateRuleItems(readings, fans, settings.FanRules);
         UpdateModeItems(appliedMode);
         UpdatePowerItems(settings.Power);
         _icons.Update(readings, fans, settings.Mode);
@@ -59,8 +57,8 @@ internal sealed class TrayController : IDisposable
             _menu.Items.Add(item);
         }
 
-        AddFans(readings, fans, settings.FanRules);
-        AddFanModes(settings, fans, appliedMode);
+        AddFans(fans);
+        AddFanModes(settings, appliedMode);
         AddPowerQuick(settings.Power);
 
         _menu.Items.Add(new MenuFlyoutSeparator());
@@ -76,8 +74,7 @@ internal sealed class TrayController : IDisposable
         });
     }
 
-    private void AddFans(IReadOnlyList<SensorReading> readings, IReadOnlyList<FanReading> fans,
-        IReadOnlyList<FanRule> rules)
+    private void AddFans(IReadOnlyList<FanReading> fans)
     {
         if (fans.Count == 0) return;
         _menu.Items.Add(new MenuFlyoutSeparator());
@@ -90,30 +87,12 @@ internal sealed class TrayController : IDisposable
             parent.Items.Add(item);
         }
 
-        var boostRules = rules.Where(rule => fans.Any(fan => fan.Id == rule.FanId && fan.Controllable)).ToArray();
-        if (boostRules.Length > 0)
-        {
-            parent.Items.Add(new MenuFlyoutSeparator());
-            foreach (var rule in boostRules)
-            {
-                var fan = fans.First(fan => fan.Id == rule.FanId);
-                var sensor = readings.FirstOrDefault(reading => reading.Id == rule.SensorId);
-                var label = RuleLabel(fan, sensor, rule);
-                var item = Toggle(label, rule.Enabled,
-                    () => _commands.SetRuleBoost(rule, !rule.Enabled));
-                _ruleItems.Add(item);
-                parent.Items.Add(item);
-            }
-        }
         _menu.Items.Add(parent);
     }
 
-    private void AddFanModes(AppSettings settings, IReadOnlyList<FanReading> fans, string appliedMode)
+    private void AddFanModes(AppSettings settings, string appliedMode)
     {
         var choices = settings.Profiles.Select(profile => (profile.Name, _strings.ModeName(profile.Name))).ToList();
-        if (fans.Any(fan => fan.Controllable))
-            choices.AddRange(settings.StaticPresets.Select(preset =>
-                (preset.Name, $"{_strings.ModeName(preset.Name)} {_strings.T("menu.fixedTag")}")));
         if (choices.Count == 0) return;
 
         _modeParent = new MenuFlyoutSubItem
@@ -196,20 +175,6 @@ internal sealed class TrayController : IDisposable
             _fanItems[i].IsChecked = fans[i].Enabled;
     }
 
-    private void UpdateRuleItems(IReadOnlyList<SensorReading> readings, IReadOnlyList<FanReading> fans,
-        IReadOnlyList<FanRule> rules)
-    {
-        var boostRules = rules.Where(rule => fans.Any(fan => fan.Id == rule.FanId && fan.Controllable)).ToArray();
-        for (var i = 0; i < boostRules.Length && i < _ruleItems.Count; i++)
-        {
-            var rule = boostRules[i];
-            var fan = fans.First(fan => fan.Id == rule.FanId);
-            var sensor = readings.FirstOrDefault(reading => reading.Id == rule.SensorId);
-            _ruleItems[i].Text = RuleLabel(fan, sensor, rule);
-            _ruleItems[i].IsChecked = rule.Enabled;
-        }
-    }
-
     private void UpdateModeItems(string appliedMode)
     {
         if (_modeParent is not null)
@@ -232,10 +197,6 @@ internal sealed class TrayController : IDisposable
         ? _strings.T("power.shutdownAt", at.ToString("HH:mm"))
         : _strings.T("power.shutdown");
 
-    private static string RuleLabel(FanReading fan, SensorReading? sensor, FanRule rule) =>
-        $"{fan.DisplayName}: {sensor?.ShortName ?? "?"} > {rule.EnterTemp:F0}° → " +
-        $"{rule.MinPercent:F0}-{rule.MaxPercent:F0}%";
-
     private static ToggleMenuFlyoutItem Toggle(string label, bool isChecked, Action select) => new()
     {
         Text = label,
@@ -256,7 +217,6 @@ internal sealed class TrayController : IDisposable
 internal sealed record TrayMenuCommands(
     Action<SensorReading, bool> SelectSensor,
     Action<FanReading, bool> SelectFan,
-    Action<FanRule, bool> SetRuleBoost,
     Action<string> SelectFanMode,
     Action<int> SetShutdownTimer,
     Action<string> SetKeepAwake,

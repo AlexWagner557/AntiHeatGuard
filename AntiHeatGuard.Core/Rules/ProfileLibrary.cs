@@ -14,21 +14,24 @@ internal static class ProfileLibrary
             Name = Moderate,
             EnterTemp = 80, FullSpeedTemp = 100,
             MinPercent = 40, MaxPercent = 80, BaselinePercent = 25,
-            ArmSeconds = 15, ReleaseSeconds = 90
+            ArmSeconds = 15, DropConfirmSeconds = 5, ReleaseSeconds = 90,
+            RampUpSeconds = 15, RampDownSeconds = 20, EasingCurve = EasingFunctions.Linear
         },
         new()
         {
             Name = Optimal,
             EnterTemp = 75, FullSpeedTemp = 100,
             MinPercent = 60, MaxPercent = 100, BaselinePercent = 40,
-            ArmSeconds = 10, ReleaseSeconds = 60
+            ArmSeconds = 10, DropConfirmSeconds = 5, ReleaseSeconds = 60,
+            RampUpSeconds = 10, RampDownSeconds = 15, EasingCurve = EasingFunctions.Linear
         },
         new()
         {
             Name = Aggressive,
             EnterTemp = 65, FullSpeedTemp = 95,
             MinPercent = 70, MaxPercent = 100, BaselinePercent = 50,
-            ArmSeconds = 3, ReleaseSeconds = 30
+            ArmSeconds = 3, DropConfirmSeconds = 5, ReleaseSeconds = 30,
+            RampUpSeconds = 5, RampDownSeconds = 10, EasingCurve = EasingFunctions.Linear
         },
     ];
 
@@ -78,7 +81,11 @@ internal static class ProfileLibrary
             rule.MaxPercent = profile.MaxPercent;
             rule.BaselinePercent = profile.BaselinePercent;
             rule.ArmSeconds = profile.ArmSeconds;
+            rule.DropConfirmSeconds = profile.DropConfirmSeconds;
             rule.ReleaseSeconds = profile.ReleaseSeconds;
+            rule.RampUpSeconds = profile.RampUpSeconds;
+            rule.RampDownSeconds = profile.RampDownSeconds;
+            rule.EasingCurve = EasingFunctions.Normalize(profile.EasingCurve);
         }
     }
 }

@@ -11,4 +11,5 @@ internal sealed record SettingsActions(
     Action<string> SetKeepAwake,
     Action<bool, float, int> SetOverheat,
     Action<bool> SetTransparency,
-    Action<string> SetAccentTint);
+    Action<string> SetAccentTint,
+    Action<bool> SetAccentOnly);

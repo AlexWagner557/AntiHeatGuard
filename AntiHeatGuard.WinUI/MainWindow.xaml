@@ -216,7 +216,7 @@
                             <Grid MinHeight="82" Padding="18,12" ColumnDefinitions="*,Auto">
                                 <StackPanel VerticalAlignment="Center">
                                     <TextBlock Text="Текущий режим охлаждения" Style="{StaticResource RowTitleStyle}" />
-                                    <TextBlock Text="Динамический профиль по температуре или фиксированная скорость" Style="{StaticResource RowDescriptionStyle}" />
+                                    <TextBlock Text="Динамический профиль с базовой скоростью и необязательным температурным усилением" Style="{StaticResource RowDescriptionStyle}" />
                                 </StackPanel>
                                 <ComboBox Grid.Column="1" x:Name="FanModeCombo" MinWidth="260"
                                           DisplayMemberPath="Label" SelectionChanged="FanModeCombo_SelectionChanged"
@@ -226,25 +226,14 @@
 
                         <TextBlock Text="Настройка режимов" Style="{StaticResource SectionTitleStyle}" />
                         <Border Style="{StaticResource CardStyle}">
-                            <StackPanel>
-                                <Grid MinHeight="82" Padding="18,12" ColumnDefinitions="*,Auto">
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="Динамические профили" Style="{StaticResource RowTitleStyle}" />
-                                        <TextBlock Text="Пороги температуры, базовая и максимальная скорость, задержки" Style="{StaticResource RowDescriptionStyle}" />
-                                    </StackPanel>
-                                    <Button Grid.Column="1" Content="Редактировать профили" Click="EditProfiles_Click"
-                                            Padding="18,9" VerticalAlignment="Center" />
-                                </Grid>
-                                <Border Style="{StaticResource DividerStyle}" />
-                                <Grid MinHeight="82" Padding="18,12" ColumnDefinitions="*,Auto">
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="Фиксированные скорости" Style="{StaticResource RowTitleStyle}" />
-                                        <TextBlock Text="Отдельный постоянный процент для каждого вентилятора и пресета" Style="{StaticResource RowDescriptionStyle}" />
-                                    </StackPanel>
-                                    <Button Grid.Column="1" Content="Настроить скорости" Click="EditStaticSpeeds_Click"
-                                            Padding="18,9" VerticalAlignment="Center" />
-                                </Grid>
-                            </StackPanel>
+                            <Grid MinHeight="82" Padding="18,12" ColumnDefinitions="*,Auto">
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="Динамические профили" Style="{StaticResource RowTitleStyle}" />
+                                    <TextBlock Text="Базовая скорость действует всегда; пороги и задержки работают при включённом усилении" Style="{StaticResource RowDescriptionStyle}" />
+                                </StackPanel>
+                                <Button Grid.Column="1" Content="Редактировать профили" Click="EditProfiles_Click"
+                                        Padding="18,9" VerticalAlignment="Center" />
+                            </Grid>
                         </Border>
 
                         <TextBlock Text="Отображение вентиляторов" Style="{StaticResource SectionTitleStyle}" />
@@ -265,20 +254,10 @@
                             </ItemsControl>
                         </Border>
 
-                        <TextBlock Text="Правила усиления" Style="{StaticResource SectionTitleStyle}" />
-                        <Border Style="{StaticResource CardStyle}">
-                            <ItemsControl x:Name="RulesItems">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Grid MinHeight="72" Padding="18,10" ColumnDefinitions="*,Auto">
-                                            <TextBlock Text="{Binding Label}" Style="{StaticResource RowTitleStyle}"
-                                                       TextWrapping="Wrap" VerticalAlignment="Center" />
-                                            <ToggleSwitch Grid.Column="1" IsOn="{Binding Rule.Enabled}"
-                                                          Style="{StaticResource CompactToggleStyle}" Toggled="Rule_Toggled" />
-                                        </Grid>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
+                        <TextBlock Text="Параметры выбранного режима" Style="{StaticResource SectionTitleStyle}" />
+                        <Border Style="{StaticResource CardStyle}" Padding="18,14">
+                            <TextBlock x:Name="SelectedProfileSummary" Style="{StaticResource RowDescriptionStyle}"
+                                       Margin="0" LineHeight="24" />
                         </Border>
                     </StackPanel>
 
@@ -416,6 +395,15 @@
                                         <ComboBoxItem Content="Красный" Tag="#EF5350" />
                                     </ComboBox>
                                 </Grid>
+                                <Border Style="{StaticResource DividerStyle}" />
+                                <Grid MinHeight="82" Padding="18,12" ColumnDefinitions="*,Auto">
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Только акцентный цвет" Style="{StaticResource RowTitleStyle}" />
+                                        <TextBlock Text="Сохранять оттенок акрила при потере окном фокуса" Style="{StaticResource RowDescriptionStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch Grid.Column="1" x:Name="AccentOnlyToggle" Style="{StaticResource CompactToggleStyle}"
+                                                  IsOn="{Binding AccentOnly, Mode=TwoWay}" />
+                                </Grid>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -441,5 +429,16 @@
                 </Grid>
             </ScrollViewer>
         </NavigationView>
+
+        <Grid x:Name="PanelHost" Canvas.ZIndex="10" Visibility="Collapsed"
+              Background="#66000000">
+            <Border x:Name="SidePanelBorder" Width="760" MaxWidth="900"
+                    HorizontalAlignment="Right"
+                    Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1,0,0,0">
+                <ContentPresenter x:Name="SidePanelContent" />
+            </Border>
+        </Grid>
     </Grid>
 </Window>

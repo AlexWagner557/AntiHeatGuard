@@ -2,19 +2,33 @@ using SysTempControl;
 
 namespace AntiHeatGuard.WinUI;
 
-/// <summary>Создание, скрытие и закрытие виджета отделены от composition root приложения.</summary>
-internal sealed class WidgetLifecycleController(
-    AppSettings _settings,
-    IReadOnlyList<SensorReading> _sensors,
-    IReadOnlyList<FanReading> _fans,
-    ISettingsStore _store)
+/// <summary>Создание, скрытие и замена источников виджета отделены от composition root.</summary>
+internal sealed class WidgetLifecycleController
 {
+    private readonly AppSettings _settings;
+    private readonly ISettingsStore _store;
+    private IDisplayRow[] _sources;
     private WidgetWindow? _widget;
+
+    internal WidgetLifecycleController(AppSettings settings,
+        IEnumerable<IDisplayRow> sources, ISettingsStore store)
+    {
+        _settings = settings;
+        _sources = sources.ToArray();
+        _store = store;
+    }
 
     internal void SetMode(string mode)
     {
         if (mode == "Tray") _widget?.HideWidget();
         else Show();
+    }
+
+    internal void ReplaceSources(IReadOnlyList<SensorReading> sensors,
+        IReadOnlyList<FanReading> fans)
+    {
+        _sources = sensors.Cast<IDisplayRow>().Concat(fans).ToArray();
+        _widget?.ReplaceSources(_sources);
     }
 
     internal void ApplySettings() => _widget?.ApplySettings(_settings);
@@ -25,7 +39,7 @@ internal sealed class WidgetLifecycleController(
     {
         if (_widget is null)
         {
-            _widget = new WidgetWindow(_sensors, _fans);
+            _widget = new WidgetWindow(_sources);
             _widget.PositionChanged += SavePosition;
             _widget.CloseRequested += () => _widget?.HideWidget();
             _widget.Closed += (_, _) => _widget = null;

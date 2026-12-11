@@ -40,6 +40,10 @@ internal sealed class ProfilesEditorState
             if (profile.FullSpeedTemp <= profile.EnterTemp) profile.FullSpeedTemp = profile.EnterTemp + 5;
             if (profile.MinPercent < profile.BaselinePercent) profile.MinPercent = profile.BaselinePercent;
             if (profile.MaxPercent < profile.MinPercent) profile.MaxPercent = profile.MinPercent;
+            profile.DropConfirmSeconds = Math.Clamp(profile.DropConfirmSeconds, 0, 120);
+            profile.RampUpSeconds = Math.Clamp(profile.RampUpSeconds, 0, 600);
+            profile.RampDownSeconds = Math.Clamp(profile.RampDownSeconds, 0, 600);
+            profile.EasingCurve = EasingFunctions.Normalize(profile.EasingCurve);
         }
         ProfileLibrary.NormalizeNames(Items);
         return Items.Select(Clone).ToList();
@@ -54,7 +58,13 @@ internal sealed class ProfilesEditorState
         MaxPercent = source.MaxPercent,
         BaselinePercent = source.BaselinePercent,
         ArmSeconds = source.ArmSeconds,
-        ReleaseSeconds = source.ReleaseSeconds
+        DropConfirmSeconds = source.DropConfirmSeconds,
+        ReleaseSeconds = source.ReleaseSeconds,
+        RampUpSeconds = source.RampUpSeconds,
+        RampDownSeconds = source.RampDownSeconds,
+        EasingCurve = EasingFunctions.Normalize(source.EasingCurve),
+        CpuBoostEnabled = source.CpuBoostEnabled,
+        GpuBoostEnabled = source.GpuBoostEnabled
     };
 
     private string UniqueName(string baseName)

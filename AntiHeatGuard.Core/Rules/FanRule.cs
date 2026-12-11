@@ -23,8 +23,20 @@ public sealed class FanRule
     /// <summary>Сколько секунд температура должна непрерывно держаться ≥ порога, чтобы усиление включилось.</summary>
     public int ArmSeconds { get; set; } = 10;
 
-    /// <summary>Сколько секунд усиление держится после падения температуры ниже порога.</summary>
+    /// <summary>Сколько секунд падение температуры должно подтверждаться перед удержанием.</summary>
+    public int DropConfirmSeconds { get; set; } = 5;
+
+    /// <summary>Сколько секунд усиление держится после подтверждения падения температуры.</summary>
     public int ReleaseSeconds { get; set; } = 60;
+
+    /// <summary>Длительность плавного повышения к температурной цели, секунд.</summary>
+    public int RampUpSeconds { get; set; } = 10;
+
+    /// <summary>Длительность плавного снижения к базовой скорости, секунд.</summary>
+    public int RampDownSeconds { get; set; } = 10;
+
+    /// <summary>Имя easing-функции; пустое или неизвестное значение — linear.</summary>
+    public string EasingCurve { get; set; } = EasingFunctions.Linear;
 
     /// <summary>Нижняя ступень усиления (при температуре ровно на пороге), %.</summary>
     public float MinPercent { get; set; } = 60;

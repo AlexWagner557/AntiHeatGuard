@@ -24,6 +24,8 @@ internal sealed class FanControlEngine
     internal void Configure(IReadOnlyList<FanRule> rules, Func<string, float?> temperatureOf)
     {
         _temperatureOf = temperatureOf;
+        var previousRuntimes = _runtimes;
+        var previousStaticRuntimes = _staticRuntimes;
         var runtimes = new List<FanRuntime>();
         foreach (var rule in rules)
         {
@@ -35,13 +37,16 @@ internal sealed class FanControlEngine
             }
 
             var fan = _readings[index];
+            var previous = previousRuntimes.FirstOrDefault(item => item.Fan.Id == fan.Id);
             runtimes.Add(new FanRuntime
             {
                 Rule = rule,
                 Engine = new FanRuleEngine(rule),
                 Fan = fan,
                 Index = index,
-                FanNumber = _backend.FanNumberOf(fan)
+                FanNumber = _backend.FanNumberOf(fan),
+                Controlling = previous?.Controlling ?? false,
+                LastPercent = previous?.LastPercent ?? 0
             });
         }
 
@@ -49,11 +54,17 @@ internal sealed class FanControlEngine
         _staticRuntimes = _readings
             .Select((fan, index) => (fan, index))
             .Where(item => item.fan.Controllable)
-            .Select(item => new FanRuntime
+            .Select(item =>
             {
-                Fan = item.fan,
-                Index = item.index,
-                FanNumber = _backend.FanNumberOf(item.fan)
+                var previous = previousStaticRuntimes.FirstOrDefault(runtime => runtime.Fan.Id == item.fan.Id);
+                return new FanRuntime
+                {
+                    Fan = item.fan,
+                    Index = item.index,
+                    FanNumber = _backend.FanNumberOf(item.fan),
+                    Controlling = previous?.Controlling ?? false,
+                    LastPercent = previous?.LastPercent ?? 0
+                };
             })
             .ToArray();
         ApplyStaticTargets();
@@ -72,9 +83,17 @@ internal sealed class FanControlEngine
         foreach (var runtime in _runtimes)
         {
             if (runtime.Rule is null || runtime.Engine is null) continue;
-            if (StaticallyControlled(runtime.Fan.Id) || !runtime.Rule.Enabled)
+            if (StaticallyControlled(runtime.Fan.Id))
             {
                 if (runtime.Controlling) ReleaseControl(runtime);
+                continue;
+            }
+
+            if (!runtime.Rule.Enabled)
+            {
+                runtime.Engine.Reset();
+                ApplyDecision(runtime, new FanDecision(FanPhase.Idle,
+                    runtime.Rule.BaselinePercent > 0, runtime.Rule.BaselinePercent));
                 continue;
             }
 
@@ -124,7 +143,7 @@ internal sealed class FanControlEngine
         }
 
         var percent = (int)Math.Round(decision.Percent);
-        if (runtime.Controlling && Math.Abs(percent - runtime.LastPercent) < 2) return;
+        if (runtime.Controlling && percent == runtime.LastPercent) return;
         if (_backend.TryApply(runtime.Fan, runtime.FanNumber, percent, out var error))
         {
             runtime.Controlling = true;
@@ -158,7 +177,11 @@ internal sealed class FanControlEngine
         }
 
         runtime.Controlling = false;
-        _publishPercent(runtime.Index, null);
+        var sameFanControlled = _runtimes.Any(other =>
+                other != runtime && other.Index == runtime.Index && other.Controlling)
+            || _staticRuntimes.Any(other =>
+                other != runtime && other.Index == runtime.Index && other.Controlling);
+        if (!sameFanControlled) _publishPercent(runtime.Index, null);
         if (!released) _log?.Invoke($"Вентилятор {runtime.Fan.DisplayName}: не отпущен: {error}");
     }
 

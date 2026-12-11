@@ -8,7 +8,6 @@ internal interface ICoolingModeCoordinator
     void ConfigureRules();
     void SelectFanMode(string name, string? groupMatch);
     void UpdateProfiles(IReadOnlyList<CoolingProfile> profiles, string? groupMatch);
-    void UpdateStaticPresets(IReadOnlyList<StaticPreset> presets, string? groupMatch);
     void UpdateGroups(IReadOnlyList<ProfileGroup> groups);
     void ApplyDesiredMode(string? groupMatch, bool force = false);
 }
@@ -27,25 +26,22 @@ internal sealed class CoolingModeCoordinator(
     public void Initialize()
     {
         EnsureDefaultRules();
-        if (StaticLibrary.EnsureFans(_settings.StaticPresets, ControllableFans())) _store.QueueSave(_settings);
         NormalizeProfileGroups();
         ApplyFanMode(ManualModeName(), manual: true);
     }
 
-    public string ManualModeName() =>
-        _settings.ActiveStaticPreset is { Length: > 0 } name ? name : _settings.ActiveProfile;
+    public string ManualModeName() => _settings.ActiveProfile;
 
     public void ConfigureRules() => _fans.Configure(_settings.FanRules, TemperatureOf);
 
     public void SelectFanMode(string name, string? groupMatch)
     {
-        if (ProfileLibrary.Find(_settings.Profiles, name) is null
-            && StaticLibrary.Find(_settings.StaticPresets, name) is null) return;
+        if (ProfileLibrary.Find(_settings.Profiles, name) is null) return;
         if (ManualModeName() == name) return;
         if (groupMatch is null) ApplyFanMode(name, manual: true);
         else
         {
-            RememberManualMode(name);
+            _settings.ActiveProfile = name;
             _store.QueueSave(_settings);
             _log.Write($"Режим «{name}» запомнен, сейчас действует авторежим по группе программ");
         }
@@ -59,26 +55,11 @@ internal sealed class CoolingModeCoordinator(
 
         if (groupMatch is null)
         {
-            var manual = ManualModeName();
-            if (IsStaticMode(manual)) _store.QueueSave(_settings);
-            else
-            {
-                var profile = ProfileLibrary.Find(_settings.Profiles, manual)
-                    ?? _settings.Profiles.FirstOrDefault();
-                if (profile is not null) ApplyFanMode(profile.Name, manual: true);
-            }
+            var profile = ProfileLibrary.Find(_settings.Profiles, ManualModeName())
+                ?? _settings.Profiles.FirstOrDefault();
+            if (profile is not null) ApplyFanMode(profile.Name, manual: true);
         }
         else ApplyDesiredMode(groupMatch, force: true);
-    }
-
-    public void UpdateStaticPresets(IReadOnlyList<StaticPreset> presets, string? groupMatch)
-    {
-        _settings.StaticPresets.Clear();
-        _settings.StaticPresets.AddRange(presets);
-        NormalizeProfileGroups();
-        _store.QueueSave(_settings);
-        if (AppliedMode is { Length: > 0 } name && IsStaticMode(name))
-            ApplyFanMode(name, manual: groupMatch is null);
     }
 
     public void UpdateGroups(IReadOnlyList<ProfileGroup> groups)
@@ -98,32 +79,16 @@ internal sealed class CoolingModeCoordinator(
 
     private void ApplyFanMode(string name, bool manual)
     {
-        var profile = ProfileLibrary.Find(_settings.Profiles, name);
-        var preset = profile is null ? StaticLibrary.Find(_settings.StaticPresets, name) : null;
-        if (profile is null && preset is null)
-        {
-            profile = _settings.Profiles.FirstOrDefault();
-            if (profile is null) return;
-            name = profile.Name;
-        }
+        var profile = ProfileLibrary.Find(_settings.Profiles, name)
+            ?? _settings.Profiles.FirstOrDefault();
+        if (profile is null) return;
+        name = profile.Name;
 
         AppliedMode = name;
-        if (preset is not null)
-        {
-            if (manual) _settings.ActiveStaticPreset = name;
-            var speeds = StaticLibrary.SpeedsOf(preset, ControllableFans());
-            _store.QueueSave(_settings);
-            _fans.SetStaticSpeeds(speeds);
-            _log.Write($"Режим вентиляторов: {name} (фикс.)");
-            return;
-        }
-
-        if (manual)
-        {
-            _settings.ActiveProfile = name;
-            _settings.ActiveStaticPreset = "";
-        }
-        ProfileLibrary.Apply(profile!, _settings.FanRules);
+        if (manual) _settings.ActiveProfile = name;
+        ProfileLibrary.Apply(profile, _settings.FanRules);
+        foreach (var rule in _settings.FanRules)
+            rule.Enabled = IsGpuRule(rule) ? profile.GpuBoostEnabled : profile.CpuBoostEnabled;
         _store.QueueSave(_settings);
         _fans.SetStaticSpeeds(null);
         ConfigureRules();
@@ -166,24 +131,13 @@ internal sealed class CoolingModeCoordinator(
         return null;
     }
 
-    private bool IsStaticMode(string name) =>
-        StaticLibrary.Find(_settings.StaticPresets, name) is not null
-        && ProfileLibrary.Find(_settings.Profiles, name) is null;
-
-    private void RememberManualMode(string name)
-    {
-        if (IsStaticMode(name)) _settings.ActiveStaticPreset = name;
-        else
-        {
-            _settings.ActiveProfile = name;
-            _settings.ActiveStaticPreset = "";
-        }
-    }
+    private bool IsGpuRule(FanRule rule) => _sensors.Any(reading =>
+        (reading.Id == rule.SensorId || reading.LegacyId == rule.SensorId)
+        && reading.Group == SensorGroup.GpuDiscrete);
 
     private void NormalizeProfileGroups()
     {
-        var modes = _settings.Profiles.Select(profile => profile.Name)
-            .Concat(_settings.StaticPresets.Select(preset => preset.Name)).ToArray();
+        var modes = _settings.Profiles.Select(profile => profile.Name).ToArray();
         var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (var index = 0; index < _settings.ProfileGroups.Count; index++)
         {

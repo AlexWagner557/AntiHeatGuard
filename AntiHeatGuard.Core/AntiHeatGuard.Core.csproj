@@ -10,7 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="AntiHeatGuard" />
+    <InternalsVisibleTo Include="AntiHeatGuard.WinForms" />
     <InternalsVisibleTo Include="SysTempControl.Tests" />
     <InternalsVisibleTo Include="AntiHeatGuard.WinUI" />
   </ItemGroup>

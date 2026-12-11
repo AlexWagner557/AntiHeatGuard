@@ -48,43 +48,59 @@ public partial class App : Application
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
         _dispatcherQueue = DispatcherQueue.GetForCurrentThread();
-        _services = await AppComposition.CreateAsync(_dispatcherQueue);
-        Settings = Get<AppSettings>();
-        _store = Get<ISettingsStore>();
-        _log = Get<IDiagnosticLog>();
-        _strings = Get<Strings>();
-        Sensors = Get<ISensorService>();
-        Fans = Get<IFanService>();
+        var bootstrap = await AppComposition.LoadAsync();
+        Settings = bootstrap.Settings;
+        _store = bootstrap.Store;
+        _log = bootstrap.Log;
+        _strings = bootstrap.Strings;
 
-        _cooling = Get<ICoolingModeCoordinator>();
-        _cooling.Initialize();
-
-        _monitor = Get<IGroupProfileMonitor>();
-        _monitor.MatchChanged += OnGroupMatchChanged;
-        _monitor.Configure(Settings.ProfileGroups);
-        _monitor.StartPolling(5000);
-
-        _power = Get<IPowerService>();
-        _power.Expired += OnPowerExpired;
-        _power.Configure(Settings.Power);
-        _power.Start();
-
-        _tray = new TrayController(BuildCommands(), _strings);
-        _readingUpdates = Get<ReadingUpdateCoordinator>();
-        _readingUpdates.ReadingsApplied += Refresh;
-        _readingUpdates.Start();
-        _widgets = Get<WidgetLifecycleController>();
-        Refresh();
+        // Сначала лёгкий каркас с подписями; аппаратные источники подменят его в этом же окне.
+        _widgets = new WidgetLifecycleController(Settings, WidgetPlaceholderSources.Create(), _store);
         _widgets.SetMode(Settings.Mode);
+        _ = InitializeHardwareAsync(bootstrap);
+    }
 
-        Sensors.StartPolling();
-        Fans.StartPolling();
+    private async Task InitializeHardwareAsync(AppBootstrap bootstrap)
+    {
+        try
+        {
+            _services = await AppComposition.CreateAsync(bootstrap, _dispatcherQueue!);
+            Sensors = Get<ISensorService>();
+            Fans = Get<IFanService>();
+            _widgets?.ReplaceSources(Sensors.Readings, Fans.Readings);
+
+            _cooling = Get<ICoolingModeCoordinator>();
+            _cooling.Initialize();
+
+            _monitor = Get<IGroupProfileMonitor>();
+            _monitor.MatchChanged += OnGroupMatchChanged;
+            _monitor.Configure(Settings.ProfileGroups);
+            _monitor.StartPolling(5000);
+
+            _power = Get<IPowerService>();
+            _power.Expired += OnPowerExpired;
+            _power.Configure(Settings.Power);
+            _power.Start();
+
+            _tray = new TrayController(BuildCommands(), _strings);
+            _readingUpdates = Get<ReadingUpdateCoordinator>();
+            _readingUpdates.ReadingsApplied += Refresh;
+            _readingUpdates.Start();
+            Refresh();
+
+            Sensors.StartPolling();
+            Fans.StartPolling();
+        }
+        catch (Exception error)
+        {
+            Log($"Ошибка инициализации оборудования: {error}");
+        }
     }
 
     private T Get<T>() where T : notnull => _services.GetRequiredService<T>();
 
     private TrayMenuCommands BuildCommands() => new(
-        SelectSensor, SelectFan, SetRuleBoost, SelectFanMode,
+        SelectSensor, SelectFan, SelectFanMode,
         SetShutdownTimer, SetKeepAwake, ShowWindow, ExitApp);
 
     private void Refresh() =>
@@ -116,14 +132,6 @@ public partial class App : Application
         Refresh();
     }
 
-    internal void SetRuleBoost(FanRule rule, bool enabled)
-    {
-        rule.Enabled = enabled;
-        SaveSettings();
-        _cooling?.ConfigureRules();
-        Refresh();
-    }
-
     internal void SelectFanMode(string name)
     {
         _cooling?.SelectFanMode(name, _monitor?.CurrentMatch);
@@ -135,14 +143,6 @@ public partial class App : Application
     {
         _cooling?.UpdateProfiles(profiles, _monitor?.CurrentMatch);
         _monitor?.Configure(Settings.ProfileGroups);
-        RebuildTray();
-        _window?.RefreshFanModes();
-        Refresh();
-    }
-
-    internal void UpdateStaticPresets(IReadOnlyList<StaticPreset> presets)
-    {
-        _cooling?.UpdateStaticPresets(presets, _monitor?.CurrentMatch);
         RebuildTray();
         _window?.RefreshFanModes();
         Refresh();
@@ -228,6 +228,7 @@ public partial class App : Application
         Settings.UiTransparency = enabled;
         SaveSettings();
         _window?.ApplyAppearance(Settings);
+        _widgets?.ApplySettings();
     }
 
     internal void SetAccentTint(string hex)
@@ -235,6 +236,15 @@ public partial class App : Application
         Settings.UiAccent = hex;
         SaveSettings();
         _window?.ApplyAppearance(Settings);
+        _widgets?.ApplySettings();
+    }
+
+    internal void SetAccentOnly(bool enabled)
+    {
+        Settings.UiAccentOnly = enabled;
+        SaveSettings();
+        _window?.ApplyAppearance(Settings);
+        _widgets?.ApplySettings();
     }
 
     internal void SetLogging(bool enabled)
@@ -281,8 +291,6 @@ public partial class App : Application
         SettingsNormalization.Apply(defaults);
         Settings.CopyFrom(defaults);
         ApplyLoadedSettings();
-        foreach (var rule in Settings.FanRules) rule.Enabled = true;
-        _cooling?.ConfigureRules();
         SaveSettings();
         Refresh();
     }
@@ -307,8 +315,12 @@ public partial class App : Application
     private void OnPowerExpired()
     {
         if (_exiting) return;
-        SaveSettings();
-        Refresh();
+        _dispatcherQueue?.TryEnqueue(() =>
+        {
+            if (_exiting) return;
+            SaveSettings();
+            Refresh();
+        });
     }
 
     private async void ExitApp()

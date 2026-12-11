@@ -1,9 +1,9 @@
 <Solution>
-  <Folder Name="/SysTempControl/" />
-  <Folder Name="/SysTempControl/Tests/">
-    <Project Path="SysTempControl/Tests/SysTempControl.Tests.csproj" />
+  <Folder Name="/AntiHeatGuard.WinForms/" />
+  <Folder Name="/AntiHeatGuard.WinForms/Tests/">
+    <Project Path="AntiHeatGuard.WinForms/Tests/SysTempControl.Tests.csproj" />
   </Folder>
   <Project Path="AntiHeatGuard.Core/AntiHeatGuard.Core.csproj" />
   <Project Path="AntiHeatGuard.WinUI/AntiHeatGuard.WinUI.csproj" />
-  <Project Path="SysTempControl/SysTempControl.csproj" />
+  <Project Path="AntiHeatGuard.WinForms/AntiHeatGuard.WinForms.csproj" />
 </Solution>

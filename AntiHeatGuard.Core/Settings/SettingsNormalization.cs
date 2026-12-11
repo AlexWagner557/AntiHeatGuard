@@ -11,11 +11,14 @@ internal static class SettingsNormalization
         settings.Mode ??= "Tray";
         settings.WidgetStyle ??= "Full";
         settings.Language ??= Strings.DefaultCode;
+        settings.UiAccent ??= "";
         settings.DisabledSensorIds ??= [];
         settings.DisabledFanIds ??= [];
         settings.FanRules ??= [];
         if (settings.Profiles is null || settings.Profiles.Count == 0)
             settings.Profiles = ProfileLibrary.Defaults();
+        foreach (var profile in settings.Profiles)
+            profile.EasingCurve = EasingFunctions.Normalize(profile.EasingCurve);
         settings.ActiveProfile ??= ProfileLibrary.Optimal;
         settings.ProfileGroups ??= [];
         if (settings.StaticPresets is null || settings.StaticPresets.Count == 0)

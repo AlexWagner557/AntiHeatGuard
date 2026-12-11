@@ -27,6 +27,9 @@ public sealed class AppSettings
     /// <summary>Цвет акцента акрила (#RRGGBB); пусто — акцент из темы.</summary>
     public string UiAccent { get; set; } = "";
 
+    /// <summary>Сохранять акцентный акрил активным даже при потере окном фокуса.</summary>
+    public bool UiAccentOnly { get; set; }
+
     /// <summary>Копирует все настройки из другого объекта (сброс и импорт профиля).</summary>
     public void CopyFrom(AppSettings source)
     {
@@ -49,6 +52,7 @@ public sealed class AppSettings
         Power = source.Power;
         UiTransparency = source.UiTransparency;
         UiAccent = source.UiAccent;
+        UiAccentOnly = source.UiAccentOnly;
     }
 
     public void ApplyTo(IEnumerable<SensorReading> readings)

@@ -6,7 +6,7 @@ namespace SysTempControl;
 /// <summary>Управляет составом и раскладкой виджета; worker-опрос в него не входит.</summary>
 public sealed class WidgetViewModel : ObservableObject, IDisposable
 {
-    private readonly IDisplayRow[] _sources;
+    private IDisplayRow[] _sources;
     private readonly Dictionary<IDisplayRow, WidgetRowViewModel> _rowsBySource;
     private WidgetLayout _layout = WidgetLayout.Full;
     private bool _disposed;
@@ -47,6 +47,23 @@ public sealed class WidgetViewModel : ObservableObject, IDisposable
             "CompactVertical" or "CompactV" => WidgetLayout.CompactVertical,
             _ => WidgetLayout.Full
         };
+        RefreshStructure();
+    }
+
+    public void ReplaceSources(IEnumerable<IDisplayRow> sources)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        foreach (var source in _sources) source.PropertyChanged -= OnSourcePropertyChanged;
+        for (var index = Rows.Count - 1; index >= 0; index--) Rows.RemoveAt(index);
+        foreach (var row in _rowsBySource.Values) row.Dispose();
+        _rowsBySource.Clear();
+
+        _sources = sources.ToArray();
+        foreach (var source in _sources)
+        {
+            _rowsBySource.Add(source, new WidgetRowViewModel(source));
+            source.PropertyChanged += OnSourcePropertyChanged;
+        }
         RefreshStructure();
     }
 

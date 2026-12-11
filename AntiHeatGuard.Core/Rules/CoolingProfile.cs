@@ -29,6 +29,22 @@ public sealed class CoolingProfile
     /// <summary>Задержка включения: сколько секунд температура держится ≥ порога (0 — сразу).</summary>
     public int ArmSeconds { get; set; }
 
-    /// <summary>Удержание усиления после падения температуры ниже порога, секунд.</summary>
+    /// <summary>Подтверждение устойчивого падения температуры перед удержанием, секунд.</summary>
+    public int DropConfirmSeconds { get; set; } = 5;
+
+    /// <summary>Удержание текущей скорости после подтверждения падения, секунд.</summary>
     public int ReleaseSeconds { get; set; }
+
+    /// <summary>Длительность плавного повышения к температурной цели, секунд.</summary>
+    public int RampUpSeconds { get; set; } = 10;
+
+    /// <summary>Длительность плавного снижения к базовой скорости, секунд.</summary>
+    public int RampDownSeconds { get; set; } = 10;
+
+    /// <summary>Имя easing-функции; по умолчанию linear.</summary>
+    public string EasingCurve { get; set; } = EasingFunctions.Linear;
+
+    /// <summary>Индивидуальные переключатели усиления для этого профиля.</summary>
+    public bool CpuBoostEnabled { get; set; } = true;
+    public bool GpuBoostEnabled { get; set; } = true;
 }

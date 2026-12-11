@@ -10,8 +10,8 @@ AntiHeatGuard.slnx
 ├── AntiHeatGuard.Core      — ядро без UI: датчики (LHM/WMI), вентиляторы,
 │                             правила охлаждения, настройки, локализация,
 │                             автозапуск, питание, журнал
-├── SysTempControl          — текущее WinForms-приложение (AntiHeatGuard.exe)
-├── SysTempControl/Tests    — тесты xUnit (общие для ядра и WinForms)
+├── AntiHeatGuard.WinForms  — резервное WinForms-приложение
+├── AntiHeatGuard.WinForms/Tests — тесты xUnit (общие для ядра и обоих хостов)
 └── AntiHeatGuard.WinUI     — новый хост на WinUI 3 (Windows App SDK 1.8)
 ```
 
@@ -31,7 +31,7 @@ WinUI-хост: распакованный (`WindowsPackageType=None`), self-con
       цветовая шкала нагрева, поверх окон / как ярлыки.
 - [ ] 5. Окно настроек: вкладки `NavigationView` (Датчики, Вентиляторы,
       Профили и группы, Питание, Общие) вместо самодельных вкладок.
-- [ ] 6. Диалоги: режимы, статические скорости, группы, «О программе» —
+- [ ] 6. Диалоги: динамические профили, группы, «О программе» —
       на `ContentDialog` с Fluent-стилями.
 - [ ] 7. Автозапуск, экспорт/импорт/сброс настроек, JSON-локализации,
       темы (акрил — нативный `Backdrop` вместо DWM-трюков).
