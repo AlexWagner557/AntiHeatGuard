@@ -25,6 +25,23 @@ internal static class SettingsNormalization
             settings.StaticPresets = StaticLibrary.Defaults();
         settings.ActiveStaticPreset ??= "";
         settings.Power ??= new PowerSettings();
+        settings.Schedules ??= new ScheduleSettings();
+        settings.Schedules.DailyShutdownTime = ScheduleTime.Normalize(
+            settings.Schedules.DailyShutdownTime, "04:00");
+        settings.Schedules.Programs ??= [];
+        settings.Schedules.ManagedProgramTasks = (settings.Schedules.ManagedProgramTasks ?? [])
+            .Where(ScheduleIdentity.IsManagedProgramTask)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var scheduleIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var program in settings.Schedules.Programs)
+        {
+            if (string.IsNullOrWhiteSpace(program.Id) || !scheduleIds.Add(program.Id))
+                program.Id = Guid.NewGuid().ToString("N");
+            program.Name ??= "";
+            program.Path ??= "";
+            program.Arguments ??= "";
+            program.Time = ScheduleTime.Normalize(program.Time, "08:00");
+        }
 
         // В старом списке включённых датчиков могли отсутствовать недоступные без прав датчики.
         if (settings.EnabledSensorIds is not null)

@@ -2,7 +2,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using SysTempControl;
-using System.Text.Json;
 
 namespace AntiHeatGuard.WinUI;
 
@@ -14,7 +13,6 @@ public partial class App : Application
     internal AppSettings Settings { get; private set; } = null!;
     internal string? AppliedMode => _cooling?.AppliedMode;
 
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private ServiceProvider _services = null!;
     private ISettingsStore _store = null!;
     private IDiagnosticLog _log = null!;
@@ -26,6 +24,8 @@ public partial class App : Application
     private TrayController? _tray;
     private IPowerService? _power;
     private IGroupProfileMonitor? _monitor;
+    private IScheduleService _schedules = null!;
+    private readonly IUpdateService _updates = new UpdateService();
     private DispatcherQueue? _dispatcherQueue;
     private MainWindow? _window;
     private AppShutdownCoordinator? _shutdown;
@@ -55,6 +55,7 @@ public partial class App : Application
         _store = bootstrap.Store;
         _log = bootstrap.Log;
         _strings = bootstrap.Strings;
+        _schedules = new ScheduleService(Log);
         _uiDiagnostics = new UiStallMonitor(
             action => _dispatcherQueue.TryEnqueue(() => action()), _log);
         _uiDiagnostics.SetEnabled(Settings.LoggingEnabled);
@@ -65,6 +66,7 @@ public partial class App : Application
         _widgets.SetMode(Settings.Mode);
         _tray = new TrayController(BuildCommands(), _strings, _uiDiagnostics);
         Refresh(); // Градусник и базовое меню не ждут обнаружение оборудования.
+        _ = ApplySchedulesSafelyAsync();
         _ = InitializeHardwareAsync(bootstrap);
     }
 
@@ -316,26 +318,78 @@ public partial class App : Application
         _power?.Configure(Settings.Power);
     }
 
-    internal Task ExportSettings(string path) =>
-        File.WriteAllTextAsync(path, JsonSerializer.Serialize(Settings, JsonOptions));
+    internal Task<UpdateRelease> CheckForUpdatesAsync() => _updates.GetLatestAsync();
+
+    internal Task ExportSettings(string path) => SettingsTransfer.ExportAsync(Settings, path);
 
     internal async Task ImportSettings(string path)
     {
-        var imported = JsonSerializer.Deserialize<AppSettings>(await File.ReadAllTextAsync(path))
-            ?? throw new InvalidDataException("Файл настроек пуст");
-        SettingsNormalization.Apply(imported);
+        var previousTasks = Settings.Schedules.ManagedProgramTasks.ToArray();
+        var imported = await SettingsTransfer.ImportAsync(path);
         Settings.CopyFrom(imported);
+        MergeManagedTasks(previousTasks);
         ApplyLoadedSettings();
+        await ApplySchedulesSafelyAsync();
     }
 
-    internal void ResetSettings()
+    internal async Task ResetSettings()
     {
+        var previousTasks = Settings.Schedules.ManagedProgramTasks.ToArray();
         var defaults = new AppSettings { Language = Settings.Language };
         SettingsNormalization.Apply(defaults);
         Settings.CopyFrom(defaults);
+        MergeManagedTasks(previousTasks);
         ApplyLoadedSettings();
-        SaveSettings();
+        await ApplySchedulesSafelyAsync();
         Refresh();
+    }
+
+    private void MergeManagedTasks(IEnumerable<string> previousTasks)
+    {
+        Settings.Schedules.ManagedProgramTasks = previousTasks
+            .Concat(Settings.Schedules.ManagedProgramTasks)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    internal Task<string?> ApplySchedulesAsync() => ApplySchedulesSafelyAsync();
+
+    internal async Task<string?> UpdateSchedulesAsync(IReadOnlyList<ScheduledProgram> programs)
+    {
+        Settings.Schedules.Programs = programs.Select(program => program.Clone()).ToList();
+        return await ApplySchedulesSafelyAsync();
+    }
+
+    internal async Task<string?> ClearScheduledTasksAsync()
+    {
+        try
+        {
+            var error = await _schedules.DeleteAllAsync(Settings.Schedules);
+            SaveSettings();
+            if (error is not null) Log($"Очистка заданий AHG: {error}");
+            Refresh();
+            return error;
+        }
+        catch (Exception error)
+        {
+            Log($"Очистка заданий AHG: {error}");
+            return error.Message;
+        }
+    }
+
+    private async Task<string?> ApplySchedulesSafelyAsync()
+    {
+        try
+        {
+            var error = await _schedules.ApplyAsync(Settings.Schedules);
+            SaveSettings();
+            if (error is not null) Log($"Синхронизация расписаний: {error}");
+            return error;
+        }
+        catch (Exception error)
+        {
+            Log($"Синхронизация расписаний: {error}");
+            return error.Message;
+        }
     }
 
     private void ApplyLoadedSettings()
@@ -375,6 +429,7 @@ public partial class App : Application
             ("датчики", () => Sensors?.StopAsync() ?? Task.CompletedTask),
             ("вентиляторы", () => Fans?.StopAsync() ?? Task.CompletedTask),
             ("группы программ", () => _monitor?.StopAsync() ?? Task.CompletedTask),
+            ("планировщик", () => ScheduledTaskRunner.WaitForIdleAsync()),
             ("настройки", () => _store.FlushAsync()),
             ("журнал", () => _log.StopAsync())
         ], TimeSpan.FromSeconds(2), Log);

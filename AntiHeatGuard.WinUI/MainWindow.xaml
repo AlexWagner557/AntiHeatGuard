@@ -64,11 +64,17 @@
                 <NavigationViewItem Content="Вентиляторы" Tag="Fans">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE72F;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem Content="Оборудование" Tag="Hardware">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE950;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem Content="Профили и группы" Tag="Profiles">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8B7;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="Питание" Tag="Power">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE7E8;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Планировщик" Tag="Schedules">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE823;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="Оформление" Tag="Appearance">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE771;" /></NavigationViewItem.Icon>
@@ -270,6 +276,36 @@
                         </Border>
                     </StackPanel>
 
+                    <!-- Оборудование -->
+                    <StackPanel x:Name="HardwarePage" Padding="34,26" Spacing="18" MaxWidth="1100" Visibility="Collapsed">
+                        <TextBlock Text="Оборудование" FontSize="32" FontWeight="SemiBold" />
+                        <Border Style="{StaticResource CardStyle}" Padding="18,14">
+                            <TextBlock Text="Утилита нашла следующие датчики и оборудование компьютера."
+                                       Style="{StaticResource RowTitleStyle}" TextWrapping="Wrap" />
+                        </Border>
+                        <TextBlock Text="{Binding Summary}" Style="{StaticResource RowDescriptionStyle}"
+                                   Margin="4,0" LineHeight="22" />
+                        <ItemsControl ItemsSource="{Binding Sections}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="0,0,0,14">
+                                        <TextBlock Text="{Binding Title}" Style="{StaticResource SectionTitleStyle}" />
+                                        <Border Style="{StaticResource CardStyle}" Padding="18,10" Margin="0,8,0,0">
+                                            <ItemsControl ItemsSource="{Binding Items}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Text="{Binding}" MinHeight="30" FontSize="14"
+                                                                   VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </Border>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
                     <!-- Профили и группы -->
                     <StackPanel x:Name="ProfilesPage" Padding="34,26" Spacing="18" MaxWidth="1100" Visibility="Collapsed">
                         <TextBlock Text="Профили и группы" FontSize="32" FontWeight="SemiBold" />
@@ -376,6 +412,65 @@
                         </Border>
                     </StackPanel>
 
+                    <!-- Планировщик -->
+                    <StackPanel x:Name="SchedulesPage" Padding="34,26" Spacing="18" MaxWidth="1100" Visibility="Collapsed">
+                        <TextBlock Text="Планировщик" FontSize="32" FontWeight="SemiBold" />
+                        <TextBlock Text="Задания выполняет системный Планировщик Windows, даже когда Anti Heat Guard закрыт."
+                                   Style="{StaticResource RowDescriptionStyle}" Margin="4,0" />
+                        <Border Style="{StaticResource CardStyle}">
+                            <Grid MinHeight="88" Padding="18,12" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="16">
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="Ежедневное выключение ПК" Style="{StaticResource RowTitleStyle}" />
+                                    <TextBlock Text="Принудительное выключение с предупреждением за 60 секунд" Style="{StaticResource RowDescriptionStyle}" />
+                                </StackPanel>
+                                <TimePicker Grid.Column="1" x:Name="DailyShutdownTime" MinWidth="160"
+                                            VerticalAlignment="Center" TimeChanged="DailyShutdownTime_Changed" />
+                                <ToggleSwitch Grid.Column="2" x:Name="DailyShutdownToggle" Style="{StaticResource CompactToggleStyle}"
+                                              VerticalAlignment="Center" Toggled="DailyShutdownToggle_Toggled" />
+                            </Grid>
+                        </Border>
+
+                        <TextBlock Text="Ежедневный запуск программ" Style="{StaticResource SectionTitleStyle}" />
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel>
+                                <Grid MinHeight="82" Padding="18,12" ColumnDefinitions="*,Auto">
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Задания запуска" Style="{StaticResource RowTitleStyle}" />
+                                        <TextBlock Text="Создайте задания с именем, программой, аргументами и временем запуска" Style="{StaticResource RowDescriptionStyle}" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Content="Изменить задания" Click="EditSchedules_Click"
+                                            Padding="18,9" MinWidth="180" VerticalAlignment="Center" />
+                                </Grid>
+                                <Border Style="{StaticResource DividerStyle}" />
+                                <StackPanel Padding="18,10">
+                                    <TextBlock x:Name="SchedulesEmptyText" Text="Заданий пока нет."
+                                               Style="{StaticResource RowDescriptionStyle}" Margin="0,6" />
+                                    <ItemsControl x:Name="ScheduledProgramsItems">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding}" MinHeight="34" FontSize="14"
+                                                           VerticalAlignment="Center" TextWrapping="Wrap" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock x:Name="ScheduleStatus" Style="{StaticResource RowDescriptionStyle}" Margin="4,0" />
+
+                        <TextBlock Text="Обслуживание" Style="{StaticResource SectionTitleStyle}" />
+                        <Border Style="{StaticResource CardStyle}">
+                            <Grid MinHeight="92" Padding="18,12" ColumnDefinitions="*,Auto">
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="Удалить все задания AHG" Style="{StaticResource RowTitleStyle}" />
+                                    <TextBlock Text="Удаляет автозапуск, выключение и запуск программ из папки AntiHeatGuard. Другие задания Windows не затрагиваются. Сами настройки расписаний сохраняются выключенными." Style="{StaticResource RowDescriptionStyle}" />
+                                </StackPanel>
+                                <Button Grid.Column="1" Content="Очистить задания AHG…" Click="ClearSchedules_Click"
+                                        Padding="18,9" MinWidth="210" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+
                     <!-- Оформление -->
                     <StackPanel x:Name="AppearancePage" Padding="34,26" Spacing="18" MaxWidth="1100" Visibility="Collapsed">
                         <TextBlock Text="Оформление" FontSize="32" FontWeight="SemiBold" />
@@ -424,6 +519,14 @@
                             <StackPanel Padding="24" Spacing="12">
                                 <TextBlock Text="Anti Heat Guard" FontSize="26" FontWeight="SemiBold" />
                                 <TextBlock x:Name="VersionText" FontSize="15" />
+                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                    <Button x:Name="CheckUpdatesButton" Content="Проверить обновления"
+                                            Click="CheckUpdates_Click" Padding="18,9" MinWidth="210" />
+                                    <HyperlinkButton x:Name="UpdateLink" Content="Открыть релиз на GitHub"
+                                                     Visibility="Collapsed" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock x:Name="UpdateStatus" TextWrapping="Wrap"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <TextBlock Text="Мониторинг температур, управление охлаждением и защита от перегрева."
                                            TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <Border Style="{StaticResource DividerStyle}" Margin="0,8" />
@@ -441,7 +544,7 @@
 
         <Grid x:Name="PanelHost" Canvas.ZIndex="10" Visibility="Collapsed"
               Background="#66000000">
-            <Border x:Name="SidePanelBorder" Width="760" MaxWidth="900"
+            <Border x:Name="SidePanelBorder" Width="960" MaxWidth="1100"
                     HorizontalAlignment="Right"
                     Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"

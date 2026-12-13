@@ -21,6 +21,7 @@ public sealed class AppSettings
     public List<StaticPreset> StaticPresets { get; set; } = new();
     public string ActiveStaticPreset { get; set; } = "";
     public PowerSettings Power { get; set; } = new();
+    public ScheduleSettings Schedules { get; set; } = new();
 
     /// <summary>Полупрозрачный акриловый фон окон; false — сплошной цвет темы.</summary>
     public bool UiTransparency { get; set; } = true;
@@ -52,6 +53,7 @@ public sealed class AppSettings
         StaticPresets = source.StaticPresets;
         ActiveStaticPreset = source.ActiveStaticPreset;
         Power = source.Power;
+        Schedules = source.Schedules;
         UiTransparency = source.UiTransparency;
         UiAccent = source.UiAccent;
         UiAccentOnly = source.UiAccentOnly;

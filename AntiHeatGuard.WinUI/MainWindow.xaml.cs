@@ -5,7 +5,6 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using SysTempControl;
 using Windows.Graphics;
-using Windows.Storage.Pickers;
 
 namespace AntiHeatGuard.WinUI;
 
@@ -30,6 +29,8 @@ public sealed partial class MainWindow : Window
         WidgetPage.DataContext = _pages.Widget;
         PowerPage.DataContext = _pages.Power;
         AppearancePage.DataContext = _pages.Appearance;
+        HardwarePage.DataContext = new HardwareViewModel(
+            _app.Sensors.Devices, _app.Sensors.Readings, _app.Fans.Readings);
         _pages.Power.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName is nameof(PowerSettingsViewModel.IsShutdownCustom)
@@ -39,7 +40,7 @@ public sealed partial class MainWindow : Window
         ConfigureWindow();
         ReloadSettings();
         ApplyAppearance(_app.Settings);
-        VersionText.Text = $"Версия {GetType().Assembly.GetName().Version?.ToString(3) ?? "3.0.1"}";
+        VersionText.Text = $"Версия {GetType().Assembly.GetName().Version?.ToString(3) ?? "3.1.0"}";
         _loading = false;
         _ = LoadAutostartAsync();
     }
@@ -74,6 +75,7 @@ public sealed partial class MainWindow : Window
         FansItems.ItemsSource = _app.Fans.Readings;
         LoadFanModes();
         LoadGroups();
+        LoadSchedules();
 
         UpdatePowerEditors();
         _loading = false;
@@ -135,8 +137,10 @@ public sealed partial class MainWindow : Window
         WidgetPage.Visibility = tag == "Widget" ? Visibility.Visible : Visibility.Collapsed;
         SensorsPage.Visibility = tag == "Sensors" ? Visibility.Visible : Visibility.Collapsed;
         FansPage.Visibility = tag == "Fans" ? Visibility.Visible : Visibility.Collapsed;
+        HardwarePage.Visibility = tag == "Hardware" ? Visibility.Visible : Visibility.Collapsed;
         ProfilesPage.Visibility = tag == "Profiles" ? Visibility.Visible : Visibility.Collapsed;
         PowerPage.Visibility = tag == "Power" ? Visibility.Visible : Visibility.Collapsed;
+        SchedulesPage.Visibility = tag == "Schedules" ? Visibility.Visible : Visibility.Collapsed;
         AppearancePage.Visibility = tag == "Appearance" ? Visibility.Visible : Visibility.Collapsed;
         AboutPage.Visibility = tag == "About" ? Visibility.Visible : Visibility.Collapsed;
         ContentScroll.ChangeView(null, 0, null, true);
@@ -240,19 +244,77 @@ public sealed partial class MainWindow : Window
         ShowSidePanel(panel);
     }
 
+    private void LoadSchedules()
+    {
+        var wasLoading = _loading;
+        _loading = true;
+        var schedules = _app.Settings.Schedules;
+        DailyShutdownToggle.IsOn = schedules.DailyShutdownEnabled;
+        DailyShutdownTime.Time = ScheduleTime.TryParse(schedules.DailyShutdownTime, out var time)
+            ? time : new TimeSpan(4, 0, 0);
+        var labels = schedules.Programs.Select(program =>
+            $"{(program.Enabled ? "●" : "○")} {program.Name} — ежедневно в {program.Time}; {program.Path}").ToArray();
+        ScheduledProgramsItems.ItemsSource = labels;
+        SchedulesEmptyText.Visibility = labels.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _loading = wasLoading;
+    }
+
+    private async void DailyShutdownToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        _app.Settings.Schedules.DailyShutdownEnabled = DailyShutdownToggle.IsOn;
+        await ApplyScheduleChangesAsync();
+    }
+
+    private async void DailyShutdownTime_Changed(object sender, object e)
+    {
+        if (_loading) return;
+        _app.Settings.Schedules.DailyShutdownTime = DailyShutdownTime.Time.ToString(@"hh\:mm");
+        await ApplyScheduleChangesAsync();
+    }
+
+    private void EditSchedules_Click(object sender, RoutedEventArgs e)
+    {
+        var panel = new SchedulesPanel(_app.Settings.Schedules.Programs, _hwnd, CloseSidePanel);
+        panel.Saved += async programs =>
+        {
+            var error = await _app.UpdateSchedulesAsync(programs);
+            LoadSchedules();
+            CloseSidePanel();
+            if (error is not null) await ShowMessage("Планировщик", error);
+        };
+        ShowSidePanel(panel);
+    }
+
+    private async Task ApplyScheduleChangesAsync()
+    {
+        ScheduleStatus.Text = "Применение заданий…";
+        var error = await _app.ApplySchedulesAsync();
+        ScheduleStatus.Text = error ?? "Задания синхронизированы с Планировщиком Windows.";
+        if (error is not null) await ShowMessage("Планировщик", error);
+    }
+
+    private async void ClearSchedules_Click(object sender, RoutedEventArgs e)
+    {
+        if (!await ConfirmAsync("Удалить все задания AHG?",
+                "Будут удалены автозапуск, ежедневное выключение и запуск программ AHG. Чужие задания Windows останутся без изменений.",
+                "Удалить задания", "Отмена")) return;
+        ScheduleStatus.Text = "Удаление заданий AHG…";
+        var error = await _app.ClearScheduledTasksAsync();
+        ReloadSettings();
+        AutostartToggle.IsOn = false;
+        ScheduleStatus.Text = error ?? "Все задания AHG удалены. Расписания сохранены в настройках выключенными.";
+        if (error is not null) await ShowMessage("Очистка заданий AHG", error);
+    }
+
     private async void Export_Click(object sender, RoutedEventArgs e)
     {
         try
         {
-            var picker = new FileSavePicker
-            {
-                SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
-                SuggestedFileName = "anti-heat-guard-settings"
-            };
-            picker.FileTypeChoices.Add("JSON", [".json"]);
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, _hwnd);
-            var file = await picker.PickSaveFileAsync();
-            if (file is not null) await _app.ExportSettings(file.Path);
+            var path = NativeFileDialog.SaveJson(_hwnd, "anti-heat-guard-settings.json");
+            if (path is null) return;
+            await _app.ExportSettings(path);
+            await ShowMessage("Экспорт", "Настройки сохранены.");
         }
         catch (Exception error)
         {
@@ -264,14 +326,12 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
-            picker.FileTypeFilter.Add(".json");
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, _hwnd);
-            var file = await picker.PickSingleFileAsync();
-            if (file is null) return;
-            await _app.ImportSettings(file.Path);
+            var path = NativeFileDialog.OpenJson(_hwnd);
+            if (path is null) return;
+            await _app.ImportSettings(path);
             ReloadSettings();
             ApplyAppearance(_app.Settings);
+            await ShowMessage("Импорт", "Настройки загружены и применены.");
         }
         catch (Exception error)
         {
@@ -284,11 +344,36 @@ public sealed partial class MainWindow : Window
         if (!await ConfirmAsync("Сбросить настройки?",
                 "Все параметры будут возвращены к рекомендуемым значениям.",
                 "Сбросить", "Отмена")) return;
-        _app.ResetSettings();
+        await _app.ResetSettings();
         await Autostart.SetAsync(true);
         ReloadSettings();
         ApplyAppearance(_app.Settings);
         AutostartToggle.IsOn = true;
+    }
+
+    private async void CheckUpdates_Click(object sender, RoutedEventArgs e)
+    {
+        CheckUpdatesButton.IsEnabled = false;
+        UpdateLink.Visibility = Visibility.Collapsed;
+        UpdateStatus.Text = "Проверка последнего релиза на GitHub…";
+        try
+        {
+            var release = await _app.CheckForUpdatesAsync();
+            var current = GetType().Assembly.GetName().Version ?? new Version(3, 1, 0);
+            UpdateStatus.Text = UpdateService.IsNewer(release.Version, current)
+                ? $"Доступна новая версия {release.Version.ToString(3)}. Скачивание и установка выполняются вручную."
+                : $"Новых версий нет. Последний опубликованный релиз: {release.Tag}.";
+            UpdateLink.NavigateUri = new Uri(release.Url);
+            UpdateLink.Visibility = Visibility.Visible;
+        }
+        catch (Exception error)
+        {
+            UpdateStatus.Text = $"Не удалось проверить обновления: {error.Message}";
+        }
+        finally
+        {
+            CheckUpdatesButton.IsEnabled = true;
+        }
     }
 
     private async Task ShowMessage(string title, string message) =>

@@ -29,15 +29,18 @@ public sealed class SchedulerProcessTests
     }
 
     [Fact]
-    public void ExecutablePathStaysOneQuotedTaskArgument()
+    public void AutostartXmlContainsAhgMetadataAndInteractiveLogon()
     {
         var path = @"C:\Program Files\Температура\AntiHeatGuard.exe";
-        var arguments = Autostart.ChangeArguments(true, path);
+        var xml = ScheduledTaskDefinition.Logon(Autostart.TaskName, path);
 
-        Assert.Equal("/tr", arguments[3]);
-        Assert.Equal("\"" + path + "\"", arguments[4]);
-        Assert.Contains("highest", arguments);
-        Assert.Equal(["/delete", "/tn", "AntiHeatGuard", "/f"], Autostart.ChangeArguments(false, path));
+        Assert.Contains("AHG", xml);
+        Assert.Contains(AppContext.BaseDirectory, xml);
+        Assert.Contains(path, xml);
+        Assert.Contains("HighestAvailable", xml);
+        Assert.Contains("InteractiveToken", xml);
+        Assert.Contains("PT15S", xml);
+        Assert.Contains(Autostart.TaskName, xml);
     }
 
     private static ProcessStartInfo PowerShell(string command)

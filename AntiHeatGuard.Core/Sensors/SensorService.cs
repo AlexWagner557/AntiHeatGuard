@@ -10,6 +10,7 @@ internal sealed class SensorService : ISensorService
     private readonly SensorReading[] _readings;
 
     public IReadOnlyList<SensorReading> Readings { get; }
+    public IReadOnlyList<HardwareDevice> Devices { get; }
     internal event Action? TemperaturesChanged;
 
     event Action? IReadingSnapshotSource.Changed
@@ -32,6 +33,10 @@ internal sealed class SensorService : ISensorService
         {
             _readings = _hardware.Readings.Concat(_disks.Discover()).ToArray();
             Readings = Array.AsReadOnly(_readings);
+            Devices = _hardware.Devices.Concat(_readings
+                .Where(reading => reading.Group == SensorGroup.Storage)
+                .Select(reading => new HardwareDevice(HardwareKind.Storage, reading.DisplayName)))
+                .Distinct().ToArray();
             _snapshots = new TemperatureSnapshots(_readings.Length);
             try
             {

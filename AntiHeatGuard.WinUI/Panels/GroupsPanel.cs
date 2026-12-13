@@ -19,9 +19,9 @@ internal sealed class GroupsPanel : UserControl
         AcceptsReturn = true,
         TextWrapping = TextWrapping.Wrap
     };
-    private readonly Button _delete = new() { Content = "Удалить", MinWidth = 100 };
-    private readonly Button _up = new() { Content = "↑", MinWidth = 48 };
-    private readonly Button _down = new() { Content = "↓", MinWidth = 48 };
+    private readonly Button _delete = new() { Content = "Удалить", MinWidth = 112, MinHeight = 40 };
+    private readonly Button _up = new() { Content = "↑", MinWidth = 52, MinHeight = 40 };
+    private readonly Button _down = new() { Content = "↓", MinWidth = 52, MinHeight = 40 };
     private bool _updating;
 
     internal event Action<IReadOnlyList<ProfileGroup>>? Saved;
@@ -40,7 +40,7 @@ internal sealed class GroupsPanel : UserControl
         manage.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         manage.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         manage.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var add = new Button { Content = "Добавить", MinWidth = 100 };
+        var add = new Button { Content = "Добавить", MinWidth = 128, MinHeight = 40 };
         add.Click += (_, _) => AddGroup();
         _delete.Click += (_, _) => DeleteGroup();
         _up.Click += (_, _) => MoveGroup(-1);

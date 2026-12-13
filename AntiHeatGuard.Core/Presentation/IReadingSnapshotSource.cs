@@ -11,6 +11,7 @@ internal interface IReadingSnapshotSource
 internal interface ISensorService : IReadingSnapshotSource
 {
     IReadOnlyList<SensorReading> Readings { get; }
+    IReadOnlyList<HardwareDevice> Devices { get; }
     void StartPolling(int intervalMs = 2000);
     Task StopAsync();
 }

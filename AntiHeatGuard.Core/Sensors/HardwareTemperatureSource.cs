@@ -15,25 +15,30 @@ internal sealed class HardwareTemperatureSource : IDisposable
     {
         IsCpuEnabled = true,
         IsGpuEnabled = true,
-        IsMemoryEnabled = true
+        IsMemoryEnabled = true,
+        IsMotherboardEnabled = true
     };
 
     private readonly List<(SensorReading Reading, ISensor Sensor)> _bindings = [];
 
     internal IReadOnlyList<SensorReading> Readings { get; }
+    internal IReadOnlyList<HardwareDevice> Devices { get; }
 
     internal HardwareTemperatureSource()
     {
         try
         {
             _computer.Open();
+            var devices = new List<HardwareDevice>();
             foreach (var hardware in _computer.Hardware)
             {
                 UpdateTree(hardware);
                 Discover(hardware);
+                DiscoverDevices(hardware, devices);
             }
 
             Readings = _bindings.Select(binding => binding.Reading).ToArray();
+            Devices = devices.Distinct().ToArray();
         }
         catch
         {
@@ -124,6 +129,21 @@ internal sealed class HardwareTemperatureSource : IDisposable
             Group = SensorGroup.Memory,
             Thresholds = RamThresholds
         });
+    }
+
+    private static void DiscoverDevices(IHardware hardware, List<HardwareDevice> devices)
+    {
+        HardwareKind? kind = hardware.HardwareType switch
+        {
+            HardwareType.Cpu => HardwareKind.Cpu,
+            HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel => HardwareKind.Gpu,
+            HardwareType.Memory when hardware.Name is not "Total Memory" and not "Virtual Memory" => HardwareKind.Memory,
+            HardwareType.Motherboard => HardwareKind.Motherboard,
+            _ => null
+        };
+        if (kind is not null && !string.IsNullOrWhiteSpace(hardware.Name))
+            devices.Add(new HardwareDevice(kind.Value, hardware.Name.Trim()));
+        foreach (var child in hardware.SubHardware) DiscoverDevices(child, devices);
     }
 
     private void Bind(ISensor sensor, SensorReading reading) => _bindings.Add((reading, sensor));
