@@ -30,6 +30,7 @@ public partial class App : Application
     private MainWindow? _window;
     private AppShutdownCoordinator? _shutdown;
     private bool _hardwareReady;
+    private bool _trayRefreshPending;
     private bool _exiting;
 
     public App()
@@ -55,6 +56,7 @@ public partial class App : Application
         _store = bootstrap.Store;
         _log = bootstrap.Log;
         _strings = bootstrap.Strings;
+        Loc.SetStrings(_strings);
         _schedules = new ScheduleService(Log);
         _uiDiagnostics = new UiStallMonitor(
             action => _dispatcherQueue.TryEnqueue(() => action()), _log);
@@ -63,6 +65,10 @@ public partial class App : Application
         // Сначала лёгкий каркас с подписями; аппаратные источники подменят его в этом же окне.
         _widgets = new WidgetLifecycleController(Settings, WidgetPlaceholderSources.Create(), _store,
             _uiDiagnostics);
+        _widgets.MoveFinished += () =>
+        {
+            if (_trayRefreshPending) _dispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, Refresh);
+        };
         _widgets.SetMode(Settings.Mode);
         _tray = new TrayController(BuildCommands(), _strings, _uiDiagnostics);
         Refresh(); // Градусник и базовое меню не ждут обнаружение оборудования.
@@ -123,6 +129,14 @@ public partial class App : Application
 
     private void Refresh()
     {
+        if (_exiting) return;
+        // Датчики продолжают обновляться. Оболочке достаточно последнего состояния трея.
+        if (_widgets?.IsMoving == true)
+        {
+            _trayRefreshPending = true;
+            return;
+        }
+        _trayRefreshPending = false;
         using var scope = _uiDiagnostics?.Measure("App.Refresh");
         if (!_hardwareReady)
         {
@@ -304,8 +318,10 @@ public partial class App : Application
     {
         Settings.Language = code;
         _strings = Strings.Load(code, Log);
+        Loc.SetStrings(_strings);
         SaveSettings();
         RebuildTray();
+        _window?.OnLanguageChanged();
         Refresh();
     }
 
@@ -400,9 +416,14 @@ public partial class App : Application
         Settings.ApplyToFans(Fans.Readings);
         _cooling?.Initialize();
         _monitor?.Configure(Settings.ProfileGroups);
+        // При импорте та же группа может остаться активной без события MatchChanged.
+        if (_monitor?.CurrentMatch is { } match && Settings.ProfileGroups.Any(g => g.ProfileName == match))
+            _cooling?.ApplyDesiredMode(match);
         _power?.Configure(Settings.Power);
         _strings = Strings.Load(Settings.Language, Log);
+        Loc.SetStrings(_strings);
         RebuildTray();
+        _window?.OnLanguageChanged();
         _widgets?.ApplySettings();
         _widgets?.SetMode(Settings.Mode);
         _window?.ApplyAppearance(Settings);

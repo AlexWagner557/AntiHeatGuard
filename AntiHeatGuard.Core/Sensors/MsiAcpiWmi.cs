@@ -32,6 +32,12 @@ internal static class MsiAcpiWmi
             return result;
         }
 
+        if (method is not ("Get_WMI" or "Get_EC"))
+        {
+            error = firstError;
+            return null;
+        }
+
         result = TryInvoke(method, payload, withInput: false, out error);
         if (result is not null) return result;
 

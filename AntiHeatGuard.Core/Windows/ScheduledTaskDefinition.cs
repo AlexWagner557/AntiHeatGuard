@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Xml.Linq;
 
 namespace SysTempControl;
@@ -16,23 +17,41 @@ internal static class ScheduledTaskDefinition
     internal static string Daily(string taskName, string executablePath, string arguments,
         string time, bool elevated)
     {
-        var start = $"{DateTime.Today:yyyy-MM-dd}T{ScheduleTime.Normalize(time, "08:00")}:00";
+        if (!ScheduleTime.TryParse(time, out var clock))
+            throw new ArgumentException("Ожидается локальное время ЧЧ:ММ.", nameof(time));
+        return Calendar(taskName, executablePath, arguments, DateTime.Today + clock, elevated,
+            startWhenAvailable: true);
+    }
+
+    internal static string DailyShutdown(TimeSpan clock, DateTime localNow)
+    {
+        // 04:00 — начало предупреждения. Пропущенное выключение нельзя переносить на вход в Windows.
+        var next = localNow.Date + clock;
+        if (next <= localNow) next = next.AddDays(1);
+        return Calendar(ScheduleIdentity.ShutdownTask, ScheduleService.ShutdownExecutable,
+            ScheduleService.ShutdownArguments, next, elevated: true, startWhenAvailable: false);
+    }
+
+    private static string Calendar(string taskName, string executablePath, string arguments,
+        DateTime localStart, bool elevated, bool startWhenAvailable)
+    {
+        var start = localStart.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture);
         return Build(taskName, executablePath, arguments,
             elevated ? "HighestAvailable" : "LeastAvailable",
             new XElement(Ns + "CalendarTrigger",
                 new XElement(Ns + "StartBoundary", start),
                 new XElement(Ns + "Enabled", true),
                 new XElement(Ns + "ScheduleByDay",
-                    new XElement(Ns + "DaysInterval", 1))));
+                    new XElement(Ns + "DaysInterval", 1))), startWhenAvailable);
     }
 
     private static string Build(string taskName, string executablePath, string arguments,
-        string runLevel, XElement trigger)
+        string runLevel, XElement trigger, bool startWhenAvailable = true)
     {
         var executable = Path.GetFullPath(executablePath);
         var workingDirectory = Path.GetDirectoryName(executable) ?? AppContext.BaseDirectory;
         var document = new XDocument(
-            new XDeclaration("1.0", "UTF-8", null),
+            new XDeclaration("1.0", "UTF-16", null),
             new XElement(Ns + "Task",
                 new XAttribute("version", "1.2"),
                 new XElement(Ns + "RegistrationInfo",
@@ -51,7 +70,8 @@ internal static class ScheduledTaskDefinition
                     new XElement(Ns + "DisallowStartIfOnBatteries", false),
                     new XElement(Ns + "StopIfGoingOnBatteries", false),
                     new XElement(Ns + "AllowHardTerminate", true),
-                    new XElement(Ns + "StartWhenAvailable", true),
+                    new XElement(Ns + "StartWhenAvailable", startWhenAvailable),
+                    new XElement(Ns + "WakeToRun", false),
                     new XElement(Ns + "Enabled", true),
                     new XElement(Ns + "ExecutionTimeLimit", "PT0S")),
                 new XElement(Ns + "Actions",

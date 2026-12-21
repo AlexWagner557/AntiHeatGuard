@@ -11,6 +11,30 @@ public sealed class StringsTests
             BuiltInStrings.English.Keys.OrderBy(key => key, StringComparer.Ordinal));
     }
 
+    [Fact]
+    public void EnglishBuiltinContainsNoRussianText()
+    {
+        var russianLetters = BuiltInStrings.English
+            .Where(pair => pair.Value.Any(character => character is >= 'А' and <= 'я' or 'Ё' or 'ё'))
+            .Select(pair => $"{pair.Key}: {pair.Value}")
+            .ToArray();
+
+        Assert.Empty(russianLetters);
+    }
+
+    [Theory]
+    [InlineData("ui.language", "Language")]
+    [InlineData("ui.dynamicProfiles", "Dynamic profiles")]
+    [InlineData("profiles.addCopy", "Add a copy")]
+    [InlineData("groups.priority", "Top-to-bottom order sets priority when several programs are running.")]
+    [InlineData("schedules.newTask", "Task {0}")]
+    [InlineData("hardware.notFound", "Not detected")]
+    [InlineData("updates.checking", "Checking the latest release on GitHub…")]
+    public void NewWinUiKeysUseExternalStringFallback(string key, string expected)
+    {
+        Assert.Equal(expected, Strings.Load("en").T(key));
+    }
+
     [Theory]
     [InlineData("ru", "Режим отображения")]
     [InlineData("en", "Display mode")]

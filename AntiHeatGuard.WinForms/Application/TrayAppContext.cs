@@ -96,7 +96,7 @@ public sealed class TrayAppContext : ApplicationContext
             _settings.ApplyToFans(FanReadings);
             if (_fans is not null)
             {
-                _cooling = new CoolingModeCoordinator(_settings, Readings, _fans, _store, _log);
+                _cooling = new CoolingModeCoordinator(_settings, _sensors, _fans, _store, _log);
                 _cooling.Initialize();
             }
             UpdateVisible();
@@ -171,7 +171,7 @@ public sealed class TrayAppContext : ApplicationContext
     {
         try
         {
-            var fans = await Task.Run(() => new FanService(_log.Write, _strings.T("fan.name")));
+            var fans = await Task.Run(() => new FanService(_sensors?.Emergency, _log.Write, _strings.T("fan.name")));
             if (_exitRequested)
                 await fans.StopAsync();
             else

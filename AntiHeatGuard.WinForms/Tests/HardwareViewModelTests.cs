@@ -16,10 +16,22 @@ public sealed class HardwareViewModelTests
 
         var model = new HardwareViewModel(devices, [], []);
 
-        Assert.Equal(7, model.Sections.Count);
+        Assert.Equal(8, model.Sections.Count);
         Assert.Equal(2, model.Sections.Single(section => section.Title == "Видеокарты").Items.Count);
         Assert.Equal(["Не обнаружено"], model.Sections.Single(section => section.Title == "Память").Items);
         Assert.Contains("датчиков температур — 0", model.Summary);
         Assert.Contains("только чтение", model.Summary);
+    }
+
+    [Fact]
+    public void UsesSelectedLanguageForHardwareSections()
+    {
+        var model = new HardwareViewModel([], [], [], Strings.Load("en"));
+
+        Assert.Equal("Graphics cards", model.Sections.Single(section => section.Title == "Graphics cards").Title);
+        Assert.Equal(["Not detected"], model.Sections.Single(section => section.Title == "Memory").Items);
+        Assert.Equal("Operating system", model.Sections[0].Title);
+        Assert.False(string.IsNullOrWhiteSpace(model.Sections[0].Items[0]));
+        Assert.Contains("0 temperature sensors", model.Summary);
     }
 }

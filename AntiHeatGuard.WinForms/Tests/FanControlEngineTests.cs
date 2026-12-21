@@ -68,8 +68,8 @@ public sealed class FanControlEngineTests
         engine.Update(now.AddSeconds(1));
         engine.Update(now.AddSeconds(2));
 
-        Assert.Equal([40, 100, 40], backend.Applied);
-        Assert.Equal([40f, 100f, 40f], percentages);
+        Assert.Equal([100, 40], backend.Applied);
+        Assert.Equal([100f, 40f], percentages);
         Assert.Equal(0, backend.MsiReleases);
     }
 
@@ -106,8 +106,8 @@ public sealed class FanControlEngineTests
         engine.Configure([rule], _ => 100);
         engine.Update(DateTime.Now.AddSeconds(1));
 
-        Assert.Equal([40, 100], backend.Applied);
-        Assert.Equal([40f, 100f, null], percentages);
+        Assert.Equal([100], backend.Applied);
+        Assert.Equal([100f, null], percentages);
         Assert.Equal(1, backend.MsiReleases);
     }
 

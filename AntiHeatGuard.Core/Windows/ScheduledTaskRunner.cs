@@ -31,7 +31,7 @@ internal static class ScheduledTaskRunner
         var path = Path.Combine(Path.GetTempPath(), $"ahg-task-{Guid.NewGuid():N}.xml");
         try
         {
-            await File.WriteAllTextAsync(path, xml, new System.Text.UTF8Encoding(false), cancellationToken)
+            await File.WriteAllTextAsync(path, xml, System.Text.Encoding.Unicode, cancellationToken)
                 .ConfigureAwait(false);
             return await RunAsync(["/create", "/tn", taskName, "/xml", path, "/f"], cancellationToken)
                 .ConfigureAwait(false);

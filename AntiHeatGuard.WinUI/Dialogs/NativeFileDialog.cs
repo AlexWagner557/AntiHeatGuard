@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
-using System.Text;
 
 namespace AntiHeatGuard.WinUI;
 
@@ -20,67 +19,87 @@ internal static class NativeFileDialog
     internal static string? OpenJson(IntPtr owner) => Show(owner, "", save: false);
 
     internal static string? OpenExecutable(IntPtr owner) => Show(owner, "", save: false,
-        filter: "Программы (*.exe)\0*.exe\0Все файлы (*.*)\0*.*\0\0",
-        title: "Выбор программы", extension: "exe");
+        filter: $"{Loc.T("native.programsFilter")}\0*.exe\0{Loc.T("native.allFilesFilter")}\0*.*\0\0",
+        title: Loc.T("native.selectProgram"), extension: "exe");
 
     private static string? Show(IntPtr owner, string suggestedName, bool save,
         string? filter = null, string? title = null, string extension = "json")
     {
-        var file = new StringBuilder(MaxPathBuffer);
-        if (suggestedName.Length > 0) file.Append(suggestedName);
-        var dialog = new OpenFileName
+        var allocations = new List<IntPtr>();
+        try
         {
-            lStructSize = Marshal.SizeOf<OpenFileName>(),
-            hwndOwner = owner,
-            lpstrFilter = filter ?? JsonFilter,
-            nFilterIndex = 1,
-            lpstrFile = file,
-            nMaxFile = file.Capacity,
-            lpstrInitialDir = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-            lpstrTitle = title ?? (save ? "Экспорт настроек" : "Импорт настроек"),
-            Flags = OfnPathMustExist | OfnNoChangeDir
-                | (save ? OfnOverwritePrompt : OfnFileMustExist),
-            lpstrDefExt = extension
-        };
+            var file = AllocString(suggestedName.PadRight(MaxPathBuffer - 1, '\0'), allocations);
+            var dialog = new OpenFileName
+            {
+                lStructSize = Marshal.SizeOf<OpenFileName>(),
+                hwndOwner = owner,
+                lpstrFilter = AllocString(filter ?? JsonFilter, allocations),
+                nFilterIndex = 1,
+                lpstrFile = file,
+                nMaxFile = MaxPathBuffer,
+                lpstrInitialDir = AllocString(
+                    Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), allocations),
+                lpstrTitle = AllocString(
+                    title ?? Loc.T(save ? "settings.exportTitle" : "settings.importTitle"), allocations),
+                Flags = OfnPathMustExist | OfnNoChangeDir
+                    | (save ? OfnOverwritePrompt : OfnFileMustExist),
+                lpstrDefExt = AllocString(extension, allocations)
+            };
 
-        var accepted = save ? GetSaveFileName(dialog) : GetOpenFileName(dialog);
-        if (accepted) return file.ToString();
-        var error = CommDlgExtendedError();
-        if (error != 0) throw new Win32Exception(error, $"Системный диалог файлов: код 0x{error:X4}");
-        return null;
+            var accepted = save ? GetSaveFileName(ref dialog) : GetOpenFileName(ref dialog);
+            if (accepted) return Marshal.PtrToStringUni(file);
+            var error = CommDlgExtendedError();
+            if (error != 0)
+                throw new Win32Exception(error, string.Format(Loc.T("native.dialogError"), error));
+            return null;
+        }
+        finally
+        {
+            foreach (var allocation in allocations) Marshal.FreeHGlobal(allocation);
+        }
     }
 
-    [DllImport("comdlg32.dll", EntryPoint = "GetSaveFileNameW", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetSaveFileName([In, Out] OpenFileName dialog);
+    private static IntPtr AllocString(string value, List<IntPtr> allocations)
+    {
+        var pointer = Marshal.AllocHGlobal((value.Length + 1) * sizeof(char));
+        allocations.Add(pointer);
+        Marshal.Copy(value.ToCharArray(), 0, pointer, value.Length);
+        Marshal.WriteInt16(pointer, value.Length * sizeof(char), 0);
+        return pointer;
+    }
 
-    [DllImport("comdlg32.dll", EntryPoint = "GetOpenFileNameW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [DllImport("comdlg32.dll", EntryPoint = "GetSaveFileNameW", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetOpenFileName([In, Out] OpenFileName dialog);
+    private static extern bool GetSaveFileName(ref OpenFileName dialog);
+
+    [DllImport("comdlg32.dll", EntryPoint = "GetOpenFileNameW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetOpenFileName(ref OpenFileName dialog);
 
     [DllImport("comdlg32.dll")]
     private static extern int CommDlgExtendedError();
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private sealed class OpenFileName
+    // Blittable OPENFILENAMEW: никаких управляемых ссылок для маршалера .NET.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct OpenFileName
     {
         internal int lStructSize;
         internal IntPtr hwndOwner;
         internal IntPtr hInstance;
-        internal string lpstrFilter = "";
-        internal string? lpstrCustomFilter;
+        internal IntPtr lpstrFilter;
+        internal IntPtr lpstrCustomFilter;
         internal int nMaxCustFilter;
         internal int nFilterIndex;
-        internal StringBuilder lpstrFile = new();
+        internal IntPtr lpstrFile;
         internal int nMaxFile;
         internal IntPtr lpstrFileTitle;
         internal int nMaxFileTitle;
-        internal string? lpstrInitialDir;
-        internal string lpstrTitle = "";
+        internal IntPtr lpstrInitialDir;
+        internal IntPtr lpstrTitle;
         internal int Flags;
         internal ushort nFileOffset;
         internal ushort nFileExtension;
-        internal string lpstrDefExt = "";
+        internal IntPtr lpstrDefExt;
         internal IntPtr lCustData;
         internal IntPtr lpfnHook;
         internal IntPtr lpTemplateName;

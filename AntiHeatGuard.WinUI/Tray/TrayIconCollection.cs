@@ -1,4 +1,6 @@
 using H.NotifyIcon;
+using H.NotifyIcon.Core;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Controls;
 using SysTempControl;
 using System.Security.Cryptography;
@@ -13,16 +15,25 @@ internal sealed class TrayIconCollection(MenuFlyout menu, UiStallMonitor uiDiagn
     private readonly Dictionary<string, RowIcon> _rowIcons = [];
     private TaskbarIcon? _fallbackTray;
     private RenderedIcon? _fallbackIcon;
-    private string? _fallbackTooltip;
+    private readonly DispatcherQueue _dispatcher = DispatcherQueue.GetForCurrentThread();
+    private IReadOnlyList<SensorReading> _readings = [];
+    private IReadOnlyList<FanReading> _fans = [];
+    private int _tooltipDirty;
 
     internal void Update(IReadOnlyList<SensorReading> readings, IReadOnlyList<FanReading> fans, string mode)
     {
         using var scope = uiDiagnostics.Measure("TrayIcons.Update");
-        var rows = readings.Cast<IDisplayRow>().Concat(fans).ToArray();
-        IDisplayRow[] wanted = mode == "Widget" || rows.Length == 0
-            ? []
-            : rows.Where(row => row.Enabled).ToArray();
-        if (mode != "Widget" && wanted.Length == 0 && rows.Length > 0) wanted = [rows[0]];
+        if (mode == "Widget" || (readings.Count == 0 && fans.Count == 0))
+        {
+            if (_rowIcons.Count > 0) ClearRowIcons();
+            EnsureFallbackIcon(readings, fans);
+            return;
+        }
+
+        RemoveFallbackIcon();
+        var rows = readings.Cast<IDisplayRow>().Concat(fans);
+        var wanted = rows.Where(row => row.Enabled).ToArray();
+        if (wanted.Length == 0) wanted = [rows.First()];
 
         var wantedByKey = wanted.ToDictionary(RowKey, row => row, StringComparer.Ordinal);
         foreach (var key in _rowIcons.Keys.Where(key => !wantedByKey.ContainsKey(key)).ToArray())
@@ -39,13 +50,19 @@ internal sealed class TrayIconCollection(MenuFlyout menu, UiStallMonitor uiDiagn
             }
             icon.Refresh(row);
         }
-
-        if (wanted.Length > 0) RemoveFallbackIcon();
-        else EnsureFallbackIcon(rows.Where(row => row.Enabled).ToArray());
     }
 
-    private void EnsureFallbackIcon(IReadOnlyList<IDisplayRow> visibleRows)
+    private void EnsureFallbackIcon(IReadOnlyList<SensorReading> readings, IReadOnlyList<FanReading> fans)
     {
+        _readings = readings;
+        _fans = fans;
+        if (_fallbackTray is { IsCreated: true })
+        {
+            // Shell_NotifyIcon может ждать Проводник. Обновим текст при наведении.
+            Interlocked.Exchange(ref _tooltipDirty, 1);
+            return;
+        }
+
         using var scope = uiDiagnostics.Measure("TrayFallback.Update");
         if (_fallbackTray is null)
             using (uiDiagnostics.Measure("TrayFallback.Create", DetailedThreshold))
@@ -61,35 +78,59 @@ internal sealed class TrayIconCollection(MenuFlyout menu, UiStallMonitor uiDiagn
         if (!ReferenceEquals(_fallbackTray.Icon, _fallbackIcon.Icon))
             using (uiDiagnostics.Measure("TrayFallback.SetIcon", DetailedThreshold))
                 _fallbackTray.Icon = _fallbackIcon.Icon;
-        var tooltip = LimitTooltip(visibleRows.Count == 0
-            ? "Anti Heat Guard"
-            : string.Join("  ", visibleRows.Select(row => $"{row.ShortName} {row.ValueText}")));
-        if (_fallbackTooltip != tooltip)
-        {
-            using (uiDiagnostics.Measure("TrayFallback.SetTooltip", DetailedThreshold))
-                _fallbackTray.ToolTipText = tooltip;
-            _fallbackTooltip = tooltip;
-        }
-        if (!_fallbackTray.IsCreated)
-            using (uiDiagnostics.Measure("TrayFallback.ForceCreate", DetailedThreshold))
-                _fallbackTray.ForceCreate();
+        UpdateFallbackTooltip();
+        using (uiDiagnostics.Measure("TrayFallback.ForceCreate", DetailedThreshold))
+            _fallbackTray.ForceCreate();
+        var window = _fallbackTray.TrayIcon.MessageWindow;
+        window.MouseEventReceived -= OnFallbackMouse;
+        window.MouseEventReceived += OnFallbackMouse;
+    }
+
+    private void OnFallbackMouse(object? sender, MessageWindow.MouseEventReceivedEventArgs args)
+    {
+        if (args.MouseEvent != MouseEvent.MouseMove || Interlocked.Exchange(ref _tooltipDirty, 0) == 0)
+            return;
+
+        _dispatcher.TryEnqueue(UpdateFallbackTooltip);
+    }
+
+    private void UpdateFallbackTooltip()
+    {
+        if (_fallbackTray is null) return;
+        var rows = _readings.Cast<IDisplayRow>().Concat(_fans).Where(row => row.Enabled);
+        var text = string.Join("  ", rows.Select(row => $"{row.ShortName} {row.ValueText}"));
+        var tooltip = text.Length == 0 ? "Anti Heat Guard" : LimitTooltip(text);
+        if (_fallbackTray.ToolTipText == tooltip) return;
+        using (uiDiagnostics.Measure("TrayFallback.SetTooltip", DetailedThreshold))
+            _fallbackTray.ToolTipText = tooltip;
     }
 
     private void RemoveFallbackIcon()
     {
         if (_fallbackTray is null && _fallbackIcon is null) return;
         using var scope = uiDiagnostics.Measure("TrayFallback.Dispose", DetailedThreshold);
-        _fallbackTray?.Dispose();
+        if (_fallbackTray is not null)
+        {
+            _fallbackTray.TrayIcon.MessageWindow.MouseEventReceived -= OnFallbackMouse;
+            _fallbackTray.Dispose();
+        }
         _fallbackTray = null;
         _fallbackIcon?.Dispose();
         _fallbackIcon = null;
-        _fallbackTooltip = null;
+        _readings = [];
+        _fans = [];
+        Interlocked.Exchange(ref _tooltipDirty, 0);
+    }
+
+    private void ClearRowIcons()
+    {
+        foreach (var icon in _rowIcons.Values) icon.Dispose();
+        _rowIcons.Clear();
     }
 
     public void Dispose()
     {
-        foreach (var icon in _rowIcons.Values) icon.Dispose();
-        _rowIcons.Clear();
+        ClearRowIcons();
         RemoveFallbackIcon();
     }
 

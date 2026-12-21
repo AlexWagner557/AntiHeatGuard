@@ -15,11 +15,13 @@ internal interface ICoolingModeCoordinator
 /// <summary>Доменный сервис режимов охлаждения, не знающий об окнах и трее.</summary>
 internal sealed class CoolingModeCoordinator(
     AppSettings _settings,
-    IReadOnlyList<SensorReading> _sensors,
+    ISensorService? sensors,
     IFanControlService _fans,
     ISettingsStore _store,
     IDiagnosticLog _log) : ICoolingModeCoordinator
 {
+
+    private readonly IReadOnlyList<SensorReading> _sensors = sensors?.Readings ?? [];
 
     public string? AppliedMode { get; private set; }
 
@@ -53,13 +55,11 @@ internal sealed class CoolingModeCoordinator(
         _settings.Profiles.AddRange(profiles);
         NormalizeProfileGroups();
 
-        if (groupMatch is null)
-        {
-            var profile = ProfileLibrary.Find(_settings.Profiles, ManualModeName())
-                ?? _settings.Profiles.FirstOrDefault();
-            if (profile is not null) ApplyFanMode(profile.Name, manual: true);
-        }
-        else ApplyDesiredMode(groupMatch, force: true);
+        // Ручной профиль могли удалить во время действия группы программ.
+        if (ProfileLibrary.Find(_settings.Profiles, ManualModeName()) is null
+            && _settings.Profiles.Count > 0)
+            _settings.ActiveProfile = _settings.Profiles[0].Name;
+        ApplyDesiredMode(groupMatch, force: true);
     }
 
     public void UpdateGroups(IReadOnlyList<ProfileGroup> groups)
@@ -72,7 +72,7 @@ internal sealed class CoolingModeCoordinator(
 
     public void ApplyDesiredMode(string? groupMatch, bool force = false)
     {
-        var desired = groupMatch ?? ManualModeName();
+        var desired = ProfileLibrary.Find(_settings.Profiles, groupMatch)?.Name ?? ManualModeName();
         if (!force && desired == AppliedMode) return;
         ApplyFanMode(desired, manual: false);
     }
@@ -126,8 +126,12 @@ internal sealed class CoolingModeCoordinator(
 
     private float? TemperatureOf(string sensorId)
     {
-        foreach (var reading in _sensors)
-            if (reading.Id == sensorId || reading.LegacyId == sensorId) return reading.Temperature;
+        for (var index = 0; index < _sensors.Count; index++)
+        {
+            var reading = _sensors[index];
+            if (reading.Id == sensorId || reading.LegacyId == sensorId)
+                return sensors?.LatestTemperature(index);
+        }
         return null;
     }
 

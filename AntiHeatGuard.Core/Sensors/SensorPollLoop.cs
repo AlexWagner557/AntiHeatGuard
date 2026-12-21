@@ -1,8 +1,12 @@
+using System.Threading.Channels;
+
 namespace SysTempControl;
 
 internal sealed class SensorPollLoop(Action update, Action release, Action<string>? log)
 {
     private readonly object _gate = new();
+    private readonly Channel<bool> _requests = Channel.CreateBounded<bool>(
+        new BoundedChannelOptions(1) { SingleReader = true });
     private CancellationTokenSource? _cancellation;
     private Task? _loop;
     private Task? _stopping;
@@ -22,6 +26,9 @@ internal sealed class SensorPollLoop(Action update, Action release, Action<strin
         }
     }
 
+    // Таймер и срочный запрос будят один и тот же цикл. Одновременных записей в EC нет.
+    internal void RequestUpdate() => _requests.Writer.TryWrite(true);
+
     internal Task StopAsync()
     {
         lock (_gate)
@@ -35,10 +42,10 @@ internal sealed class SensorPollLoop(Action update, Action release, Action<strin
 
     private async Task PollAsync(int intervalMs, CancellationToken cancellationToken)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(intervalMs));
+        using var timer = new Timer(_ => RequestUpdate(), null, intervalMs, intervalMs);
         try
         {
-            while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+            await foreach (var _ in _requests.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 try { update(); }

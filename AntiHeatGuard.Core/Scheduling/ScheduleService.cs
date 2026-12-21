@@ -100,21 +100,22 @@ internal sealed class ScheduleService(Action<string> log) : IScheduleService
         }
     }
 
-    private static async Task ApplyShutdown(ScheduleSettings settings, List<string> errors,
+    private async Task ApplyShutdown(ScheduleSettings settings, List<string> errors,
         CancellationToken cancellationToken)
     {
-        if (!settings.DailyShutdownEnabled)
+        var time = settings.DailyShutdownTime;
+        if (!settings.DailyShutdownEnabled || !ScheduleTime.TryParse(time, out var clock))
         {
+            if (settings.DailyShutdownEnabled) errors.Add("Ежедневное выключение: неверное время.");
             await Delete(ScheduleIdentity.ShutdownTask, errors, cancellationToken).ConfigureAwait(false);
             return;
         }
 
-        var time = ScheduleTime.Normalize(settings.DailyShutdownTime, "04:00");
-        var xml = ScheduledTaskDefinition.Daily(ScheduleIdentity.ShutdownTask,
-            ShutdownExecutable, ShutdownArguments, time, elevated: true);
+        var xml = ScheduledTaskDefinition.DailyShutdown(clock, DateTime.Now);
         var result = await ScheduledTaskRunner.CreateFromXmlAsync(
             ScheduleIdentity.ShutdownTask, xml, cancellationToken).ConfigureAwait(false);
         if (result.ExitCode != 0) errors.Add($"Ежедневное выключение: {result.Output}");
+        else log($"Ежедневное выключение: предупреждение в {time} по местному времени, через 60 с выключение. Пропущенный запуск отменяется.");
     }
 
     private static async Task Delete(string name, List<string> errors, CancellationToken cancellationToken)

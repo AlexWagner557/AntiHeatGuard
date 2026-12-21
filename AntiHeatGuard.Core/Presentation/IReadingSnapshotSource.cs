@@ -12,6 +12,7 @@ internal interface ISensorService : IReadingSnapshotSource
 {
     IReadOnlyList<SensorReading> Readings { get; }
     IReadOnlyList<HardwareDevice> Devices { get; }
+    float? LatestTemperature(int index);
     void StartPolling(int intervalMs = 2000);
     Task StopAsync();
 }

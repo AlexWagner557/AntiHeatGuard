@@ -1,8 +1,7 @@
-using Microsoft.UI;
+using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using SysTempControl;
 using System.Collections.Specialized;
@@ -23,15 +22,19 @@ public sealed partial class WidgetWindow : Window
     private readonly AppWindow _appWindow;
     private readonly UiStallMonitor _uiDiagnostics;
     private readonly OverlappedPresenter _presenter;
-    private readonly DispatcherTimer _positionSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
+    private readonly InputNonClientPointerSource _input;
     private readonly DispatcherTimer _resizeTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
     private AppSettings? _settings;
-    private bool _positionRestored;
+    private string? _style;
+    private bool? _shadow;
+    private (bool Transparent, bool AccentOnly, string Accent)? _appearance;
     private bool _contentSizeInitialized;
     private bool _allowClose;
 
     internal event Action? CloseRequested;
     internal event Action? PositionChanged;
+    internal event Action? MoveFinished;
+    internal bool IsMoving { get; private set; }
 
     internal WidgetWindow(IEnumerable<IDisplayRow> sources, UiStallMonitor uiDiagnostics)
     {
@@ -48,19 +51,16 @@ public sealed partial class WidgetWindow : Window
         _presenter.IsResizable = false;
         _presenter.IsMaximizable = false;
         _presenter.IsMinimizable = false;
-        _presenter.IsAlwaysOnTop = true;
-        _presenter.Restore();
-
-        ConfigureWindow(_hwnd, true);
+        _input = InputNonClientPointerSource.GetForWindowId(id);
+        _input.EnteredMoveSize += OnMoveStarted;
+        _input.ExitedMoveSize += OnMoveFinished;
         _appWindow.Closing += OnAppWindowClosing;
         _appWindow.Changed += OnAppWindowChanged;
-        _positionSaveTimer.Tick += (_, _) => SavePosition();
         _resizeTimer.Tick += (_, _) => ResizeToContent();
         ViewModel.Rows.CollectionChanged += OnRowsChanged;
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         foreach (var row in ViewModel.Rows) row.PropertyChanged += OnRowPropertyChanged;
         Root.Loaded += (_, _) => ResizeToContent();
-        Root.PointerPressed += OnDragStart;
     }
 
     public WidgetViewModel ViewModel { get; }
@@ -74,47 +74,58 @@ public sealed partial class WidgetWindow : Window
     internal void ApplySettings(AppSettings settings)
     {
         using var scope = _uiDiagnostics.Measure("Widget.ApplySettings");
+        if (_settings is null) RestorePosition(settings);
         _settings = settings;
-        if (!_positionRestored)
+
+        if (_presenter.IsAlwaysOnTop != settings.WidgetTopMost)
+            _presenter.IsAlwaysOnTop = settings.WidgetTopMost;
+        if (_shadow != settings.WidgetShadow)
         {
-            RestorePosition(settings);
-            _positionRestored = true;
+            _shadow = settings.WidgetShadow;
+            ConfigureWindow(_hwnd, settings.WidgetShadow);
         }
 
-        ViewModel.SetLayout(settings.WidgetStyle);
+        var appearance = (settings.UiTransparency, settings.UiAccentOnly, settings.UiAccent);
+        if (_appearance != appearance)
+        {
+            _appearance = appearance;
+            SystemBackdrop = settings.UiTransparency ? AcrylicAppearance.CreateBackdrop(settings) : null;
+            SurfaceBorder.Background = settings.UiTransparency
+                ? new SolidColorBrush(Microsoft.UI.Colors.Transparent)
+                : new SolidColorBrush(Windows.UI.Color.FromArgb(242, 31, 31, 31));
+        }
+
+        if (_style == settings.WidgetStyle) return;
+        _style = settings.WidgetStyle;
+        ViewModel.SetLayout(_style);
         WidgetContent.Padding = ViewModel.IsHorizontal
             ? new Thickness(10, 4, 10, 4)
             : new Thickness(12, 8, 12, 8);
-        _presenter.IsAlwaysOnTop = settings.WidgetTopMost;
-        ConfigureWindow(_hwnd, settings.WidgetShadow);
-        SystemBackdrop = settings.UiTransparency ? AcrylicAppearance.CreateBackdrop(settings) : null;
-        SurfaceBorder.Background = settings.UiTransparency
-            ? new SolidColorBrush(Microsoft.UI.Colors.Transparent)
-            : new SolidColorBrush(Windows.UI.Color.FromArgb(242, 31, 31, 31));
         ResizeToContent();
     }
 
     internal void ShowWidget()
     {
         using var scope = _uiDiagnostics.Measure("Widget.Show");
-        _appWindow.Show();
-        Activate();
-        ConfigureWindow(_hwnd, _settings?.WidgetShadow ?? true);
+        _appWindow.Show(activateWindow: false);
+        UpdateDragRegion();
         ResizeToContent();
     }
 
     internal void HideWidget()
     {
-        FlushPosition();
+        SavePosition();
         _appWindow.Hide();
         ShowWindow(_hwnd, 0); // SW_HIDE: AppWindow.Hide не всегда скрывает отменённое WM_CLOSE.
     }
 
     internal void CloseForExit()
     {
-        FlushPosition();
+        SavePosition();
         _allowClose = true;
-        _positionSaveTimer.Stop();
+        _input.EnteredMoveSize -= OnMoveStarted;
+        _input.ExitedMoveSize -= OnMoveFinished;
+        _appWindow.Changed -= OnAppWindowChanged;
         _resizeTimer.Stop();
         ViewModel.Dispose();
         Close();
@@ -144,34 +155,47 @@ public sealed partial class WidgetWindow : Window
 
     private void RequestResize()
     {
-        if (_allowClose) return;
-        _resizeTimer.Stop();
+        if (_allowClose || IsMoving || _resizeTimer.IsEnabled) return;
         _resizeTimer.Start();
     }
 
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
-        if (args.DidSizeChange && _settings?.WidgetShadow == false)
-            UpdateWindowRegion();
-        if (!_positionRestored || !args.DidPositionChange) return;
-        _positionSaveTimer.Stop();
-        _positionSaveTimer.Start();
+        if (!args.DidSizeChange) return;
+        UpdateDragRegion();
+        if (_shadow == false) UpdateWindowRegion();
+    }
+
+    private void UpdateDragRegion()
+    {
+        // Вся поверхность виджета доступна для системного перетаскивания.
+        var size = _appWindow.ClientSize;
+        _input.SetRegionRects(NonClientRegionKind.Caption,
+            [new RectInt32(0, 0, size.Width, size.Height)]);
+    }
+
+    private void OnMoveStarted(InputNonClientPointerSource sender, EnteredMoveSizeEventArgs args)
+    {
+        IsMoving = true;
+        _resizeTimer.Stop();
+    }
+
+    private void OnMoveFinished(InputNonClientPointerSource sender, ExitedMoveSizeEventArgs args)
+    {
+        IsMoving = false;
+        ResizeToContent();
+        SavePosition();
+        MoveFinished?.Invoke();
     }
 
     private void SavePosition()
     {
-        _positionSaveTimer.Stop();
-        if (_settings is null || !_positionRestored) return;
+        if (_settings is null) return;
         var position = _appWindow.Position;
         if (_settings.WidgetLeft == position.X && _settings.WidgetTop == position.Y) return;
         _settings.WidgetLeft = position.X;
         _settings.WidgetTop = position.Y;
         PositionChanged?.Invoke();
-    }
-
-    private void FlushPosition()
-    {
-        if (_positionSaveTimer.IsEnabled) SavePosition();
     }
 
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
@@ -183,8 +207,9 @@ public sealed partial class WidgetWindow : Window
 
     private void ResizeToContent()
     {
-        using var scope = _uiDiagnostics.Measure("Widget.ResizeToContent");
         _resizeTimer.Stop();
+        if (_allowClose || IsMoving) return;
+        using var scope = _uiDiagnostics.Measure("Widget.ResizeToContent");
         var scale = Root.XamlRoot?.RasterizationScale ?? 1.0;
         int width;
         int height;
@@ -226,13 +251,13 @@ public sealed partial class WidgetWindow : Window
         var y = Math.Min(position.Y, work.Y + work.Height - height - 12);
         x = Math.Max(work.X + 12, x);
         y = Math.Max(work.Y + 12, y);
-        if (x != position.X || y != position.Y)
-            _appWindow.Move(new PointInt32(x, y));
+        if (x == position.X && y == position.Y) return;
+        _appWindow.Move(new PointInt32(x, y));
+        SavePosition();
     }
 
     private void RestorePosition(AppSettings settings)
     {
-        _presenter.Restore();
         var scale = Root.XamlRoot?.RasterizationScale ?? 1.0;
         var width = (int)Math.Ceiling(FullWidth * scale);
         var height = (int)Math.Ceiling(240 * scale);
@@ -249,15 +274,6 @@ public sealed partial class WidgetWindow : Window
         _appWindow.Move(new PointInt32(
             work.X + work.Width - width - 24,
             work.Y + work.Height - height - 24));
-    }
-
-    private void OnDragStart(object sender, PointerRoutedEventArgs e)
-    {
-        var point = e.GetCurrentPoint(Root);
-        if (!point.Properties.IsLeftButtonPressed) return;
-        ReleaseCapture();
-        // Не ждём завершения системного drag-цикла в обработчике XAML.
-        PostMessage(_hwnd, WmNcLButtonDown, HtCaption, IntPtr.Zero);
     }
 
     private void ConfigureWindow(IntPtr hwnd, bool shadowEnabled)
@@ -310,17 +326,8 @@ public sealed partial class WidgetWindow : Window
         if (SetWindowRgn(_hwnd, region, true) == 0) DeleteObject(region);
     }
 
-    private const int WmNcLButtonDown = 0x00A1;
-    private static readonly IntPtr HtCaption = new(2);
-
-    [DllImport("user32.dll")]
-    private static extern bool ReleaseCapture();
-
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int command);
-
-    [DllImport("user32.dll")]
-    private static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int index);

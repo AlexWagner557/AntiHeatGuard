@@ -51,4 +51,6 @@ public sealed class FanRule
     public float BaselinePercent { get; set; }
 
     public bool Enabled { get; set; } = true;
+
+    internal FanRule Clone() => (FanRule)MemberwiseClone();
 }

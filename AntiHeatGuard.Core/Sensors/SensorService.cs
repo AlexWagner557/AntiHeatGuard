@@ -11,6 +11,7 @@ internal sealed class SensorService : ISensorService
 
     public IReadOnlyList<SensorReading> Readings { get; }
     public IReadOnlyList<HardwareDevice> Devices { get; }
+    internal EmergencyCooling Emergency { get; }
     internal event Action? TemperaturesChanged;
 
     event Action? IReadingSnapshotSource.Changed
@@ -38,6 +39,7 @@ internal sealed class SensorService : ISensorService
                 .Select(reading => new HardwareDevice(HardwareKind.Storage, reading.DisplayName)))
                 .Distinct().ToArray();
             _snapshots = new TemperatureSnapshots(_readings.Length);
+            Emergency = new EmergencyCooling(Readings, log);
             try
             {
                 Update();
@@ -68,11 +70,19 @@ internal sealed class SensorService : ISensorService
         var temperatures = _snapshots.SamplingBuffer;
         Array.Clear(temperatures);
         var hardwareCount = _hardware.Readings.Count;
-        _hardware.ReadTemperatures(temperatures.AsSpan(0, hardwareCount));
-        _disks.ReadTemperatures(temperatures.AsSpan(hardwareCount));
-        if (_snapshots.Publish())
-            TemperaturesChanged?.Invoke();
+        var hardware = temperatures.AsSpan(0, hardwareCount);
+        _hardware.ReadTemperatures(hardware);
+        Emergency.CheckForHeat(hardware);
+        var disks = temperatures.AsSpan(hardwareCount);
+        _disks.ReadTemperatures(disks);
+        Emergency.CheckForHeat(disks, hardwareCount);
+        var changed = _snapshots.Publish();
+        Emergency.CheckRecovery(temperatures, Environment.TickCount64);
+        if (changed) TemperaturesChanged?.Invoke();
     }
+
+    // Контроллер читает последний опубликованный снимок, даже когда UI занят.
+    public float? LatestTemperature(int index) => _snapshots.Latest(index);
 
     // Вызывается только на UI-потоке. Worker не изменяет SensorReading.
     public bool ApplyLatest() => _snapshots.ApplyTo(_readings);

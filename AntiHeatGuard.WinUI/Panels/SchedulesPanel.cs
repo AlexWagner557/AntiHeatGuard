@@ -14,8 +14,12 @@ internal sealed class SchedulesPanel : UserControl
     private readonly TextBox _path = new() { MinWidth = 360 };
     private readonly TextBox _arguments = new() { MinWidth = 360 };
     private readonly TimePicker _time = new() { MinWidth = 180 };
-    private readonly ToggleSwitch _enabled = new() { OnContent = "Включено", OffContent = "Выключено" };
-    private readonly Button _delete = new() { Content = "Удалить", MinWidth = 128, MinHeight = 40 };
+    private readonly ToggleSwitch _enabled = new()
+    {
+        OnContent = Loc.T("common.enabled"),
+        OffContent = Loc.T("common.disabled")
+    };
+    private readonly Button _delete = new() { Content = Loc.T("common.delete"), MinWidth = 128, MinHeight = 40 };
     private readonly TextBlock _validation = new()
     {
         Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.OrangeRed),
@@ -33,7 +37,7 @@ internal sealed class SchedulesPanel : UserControl
         var left = new StackPanel { Spacing = 10, MinWidth = 260 };
         left.Children.Add(_selector);
         var manage = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        var add = new Button { Content = "Добавить", MinWidth = 132, MinHeight = 40 };
+        var add = new Button { Content = Loc.T("common.add"), MinWidth = 132, MinHeight = 40 };
         add.Click += (_, _) => AddProgram();
         _delete.Click += (_, _) => DeleteProgram();
         manage.Children.Add(add);
@@ -41,12 +45,12 @@ internal sealed class SchedulesPanel : UserControl
         left.Children.Add(manage);
         left.Children.Add(new TextBlock
         {
-            Text = "Каждое задание запускается ежедневно системным Планировщиком Windows, даже когда AHG закрыт.",
+            Text = Loc.T("schedules.itemDescription"),
             TextWrapping = TextWrapping.Wrap,
             Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
         });
 
-        var browse = new Button { Content = "Обзор…", MinWidth = 104, MinHeight = 36 };
+        var browse = new Button { Content = Loc.T("common.browse"), MinWidth = 104, MinHeight = 36 };
         browse.Click += (_, _) => Browse();
         var pathRow = new Grid { ColumnSpacing = 8 };
         pathRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -56,10 +60,10 @@ internal sealed class SchedulesPanel : UserControl
         pathRow.Children.Add(browse);
 
         var right = new StackPanel { Spacing = 10, MinWidth = 400 };
-        AddRow(right, "Название задания", _name);
-        AddRow(right, "Путь к программе", pathRow);
-        AddRow(right, "Аргументы командной строки", _arguments);
-        AddRow(right, "Время ежедневного запуска", _time);
+        AddRow(right, Loc.T("schedules.taskName"), _name);
+        AddRow(right, Loc.T("schedules.programPath"), pathRow);
+        AddRow(right, Loc.T("schedules.arguments"), _arguments);
+        AddRow(right, Loc.T("schedules.dailyTime"), _time);
         right.Children.Add(_enabled);
 
         var columns = new Grid { ColumnSpacing = 24 };
@@ -71,7 +75,7 @@ internal sealed class SchedulesPanel : UserControl
         var body = new StackPanel { Spacing = 14 };
         body.Children.Add(columns);
         body.Children.Add(_validation);
-        Content = new SidePanel("Запуск программ", body, "Сохранить", CommitAndValidate, close);
+        Content = new SidePanel(Loc.T("schedules.editorTitle"), body, Loc.T("common.save"), CommitAndValidate, close);
 
         _selector.SelectionChanged += (_, _) =>
         {
@@ -122,6 +126,7 @@ internal sealed class SchedulesPanel : UserControl
     {
         CommitCurrent();
         var program = _state.Add();
+        program.Name = Loc.T("schedules.newTask", _state.Items.Count);
         _updating = true;
         _selector.Items.Add(DisplayText(program));
         _selector.SelectedIndex = _state.CurrentIndex;
@@ -164,7 +169,7 @@ internal sealed class SchedulesPanel : UserControl
         }
         else
         {
-            _validation.Text = "Заполните название, путь и корректное время для каждого задания.";
+            _validation.Text = Loc.T("schedules.validation");
         }
     }
 

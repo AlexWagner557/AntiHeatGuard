@@ -7,6 +7,8 @@ internal sealed class TemperatureSnapshots(int count)
     private float?[] _latest = new float?[count];
     private float?[]? _applied;
 
+    internal float? Latest(int index) => Volatile.Read(ref _latest)[index];
+
     internal bool Publish()
     {
         var previous = Volatile.Read(ref _latest);

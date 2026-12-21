@@ -19,9 +19,16 @@ internal sealed class GroupsPanel : UserControl
         AcceptsReturn = true,
         TextWrapping = TextWrapping.Wrap
     };
-    private readonly Button _delete = new() { Content = "Удалить", MinWidth = 112, MinHeight = 40 };
-    private readonly Button _up = new() { Content = "↑", MinWidth = 52, MinHeight = 40 };
-    private readonly Button _down = new() { Content = "↓", MinWidth = 52, MinHeight = 40 };
+    private readonly Button _delete = new()
+    {
+        Content = Loc.T("common.delete"),
+        MinWidth = 0,
+        MinHeight = 42,
+        Margin = new Thickness(1),
+        Padding = new Thickness(10, 8, 10, 8)
+    };
+    private readonly Button _up = new() { Content = "↑", Width = 44, MinHeight = 42, Margin = new Thickness(1) };
+    private readonly Button _down = new() { Content = "↓", Width = 44, MinHeight = 42, Margin = new Thickness(1) };
     private bool _updating;
 
     internal event Action<IReadOnlyList<ProfileGroup>>? Saved;
@@ -35,12 +42,19 @@ internal sealed class GroupsPanel : UserControl
 
         var left = new StackPanel { Spacing = 10, MinWidth = 240 };
         left.Children.Add(_selector);
-        var manage = new Grid { ColumnSpacing = 8 };
+        var manage = new Grid { ColumnSpacing = 8, Margin = new Thickness(2) };
         manage.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         manage.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         manage.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         manage.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var add = new Button { Content = "Добавить", MinWidth = 128, MinHeight = 40 };
+        var add = new Button
+        {
+            Content = Loc.T("common.add"),
+            MinWidth = 0,
+            MinHeight = 42,
+            Margin = new Thickness(1),
+            Padding = new Thickness(10, 8, 10, 8)
+        };
         add.Click += (_, _) => AddGroup();
         _delete.Click += (_, _) => DeleteGroup();
         _up.Click += (_, _) => MoveGroup(-1);
@@ -55,18 +69,18 @@ internal sealed class GroupsPanel : UserControl
         left.Children.Add(manage);
         left.Children.Add(new TextBlock
         {
-            Text = "Порядок сверху вниз — приоритет при одновременно запущенных программах.",
+            Text = Loc.T("groups.priority"),
             TextWrapping = TextWrapping.Wrap,
             Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
         });
 
         var right = new StackPanel { Spacing = 10, MinWidth = 300 };
-        AddRow(right, "Название группы", _name);
-        AddRow(right, "Режим охлаждения", _mode);
-        AddRow(right, "Программы — по одной на строку", _programs);
+        AddRow(right, Loc.T("groups.name"), _name);
+        AddRow(right, Loc.T("groups.coolingMode"), _mode);
+        AddRow(right, Loc.T("groups.programsOnePerLine"), _programs);
         right.Children.Add(new TextBlock
         {
-            Text = "Можно указать game, game.exe или полный путь к exe. Сравнение выполняется по имени процесса без учёта регистра.",
+            Text = Loc.T("groups.hintDetailed"),
             TextWrapping = TextWrapping.Wrap,
             Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
         });
@@ -77,7 +91,7 @@ internal sealed class GroupsPanel : UserControl
         columns.Children.Add(left);
         Grid.SetColumn(right, 1);
         columns.Children.Add(right);
-        Content = new SidePanel("Группы программ", columns, "Сохранить",
+        Content = new SidePanel(Loc.T("groups.title"), columns, Loc.T("common.save"),
             CommitAndValidate, () => { Cancelled?.Invoke(); close(); });
 
         foreach (var name in _modeNames) _mode.Items.Add(name);
@@ -127,6 +141,7 @@ internal sealed class GroupsPanel : UserControl
     {
         CommitCurrent();
         var group = _state.Add();
+        group.Name = Loc.T("groups.newName");
         _updating = true;
         _selector.Items.Add(DisplayText(group));
         _selector.SelectedIndex = _state.CurrentIndex;

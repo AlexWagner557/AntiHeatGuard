@@ -174,9 +174,9 @@ public sealed class FanRuleEngineTests
         var engine = new FanRuleEngine(rule);
         engine.Evaluate(Start, 95);
 
-        Assert.Equal(20f, engine.Evaluate(Start.AddSeconds(1), 95).Percent);
-        Assert.Equal(50f, engine.Evaluate(Start.AddSeconds(6), 95).Percent);
-        Assert.Equal(80f, engine.Evaluate(Start.AddSeconds(11), 95).Percent);
+        Assert.Equal(26f, engine.Evaluate(Start.AddSeconds(1), 95).Percent);
+        Assert.Equal(50f, engine.Evaluate(Start.AddSeconds(5), 95).Percent);
+        Assert.Equal(80f, engine.Evaluate(Start.AddSeconds(10), 95).Percent);
 
         Assert.Equal(FanPhase.Cooling, engine.Evaluate(Start.AddSeconds(12), 70).Phase);
         Assert.Equal(FanPhase.RampingDown, engine.Evaluate(Start.AddSeconds(72), 70).Phase);
@@ -198,7 +198,63 @@ public sealed class FanRuleEngineTests
         engine.Evaluate(Start, 95);
         engine.Evaluate(Start.AddSeconds(1), 95);
 
-        Assert.Equal(35f, engine.Evaluate(Start.AddSeconds(6), 95).Percent);
+        Assert.Equal(35f, engine.Evaluate(Start.AddSeconds(5), 95).Percent);
+    }
+
+    [Theory]
+    [InlineData(10)]
+    [InlineData(20)]
+    public void QuietProfileFollowsTemperatureAboveThresholdThenConfirmsAndHoldsBelow(int down)
+    {
+        var engine = new FanRuleEngine(new FanRule
+        {
+            BaselinePercent = 30, MinPercent = 35, MaxPercent = 50,
+            EnterTemp = 58, FullSpeedTemp = 100, ArmSeconds = 5,
+            RampUpSeconds = 10, RampDownSeconds = down, DropConfirmSeconds = 5, ReleaseSeconds = 90
+        });
+        FanDecision At(int seconds, float temperature) => engine.Evaluate(Start.AddSeconds(seconds), temperature);
+
+        Assert.Equal(30f, At(0, 90).Percent);
+        Assert.Equal(FanPhase.Boost, At(5, 90).Phase);
+        var high = At(15, 90).Percent;
+        Assert.Equal(46.43f, high, 2);
+        Assert.Equal(high, At(16, 70).Percent);
+        Assert.Equal(42.86f, At(16 + down / 2, 70).Percent, 2);
+        Assert.Equal(39.29f, At(16 + down, 70).Percent, 2);
+        Assert.Equal(FanPhase.Boost, At(37, 58).Phase);
+        Assert.Equal(FanPhase.DropCheck, At(38, 57).Phase);
+        var held = At(43, 57);
+        Assert.Equal(FanPhase.Cooling, held.Phase);
+        Assert.Equal(held.Percent, At(132, 57).Percent);
+        Assert.Equal(FanPhase.RampingDown, At(133, 57).Phase);
+        Assert.Equal(30f, At(133 + down, 57).Percent);
+    }
+
+    [Fact]
+    public void MovingTargetDoesNotRestartTheFullRamp()
+    {
+        var rule = Rule();
+        rule.ArmSeconds = 0;
+        rule.BaselinePercent = 20;
+        rule.RampUpSeconds = 10;
+        var engine = new FanRuleEngine(rule);
+        Assert.Equal(FanPhase.Boost, engine.Evaluate(Start, 90).Phase);
+        for (var i = 2; i <= 8; i += 2)
+            engine.Evaluate(Start.AddSeconds(i), 90 + i);
+        Assert.Equal(92f, engine.Evaluate(Start.AddSeconds(10), 98).Percent);
+    }
+
+    [Fact]
+    public void MissingSensorDoesNotReduceBoostOrConfirmCooling()
+    {
+        var rule = Rule();
+        rule.ArmSeconds = 0;
+        rule.DropConfirmSeconds = 5;
+        var engine = new FanRuleEngine(rule);
+        Assert.Equal(100f, engine.Evaluate(Start, 100).Percent);
+        engine.Evaluate(Start.AddSeconds(1), 70);
+        Assert.Equal(100f, engine.Evaluate(Start.AddSeconds(100), null).Percent);
+        Assert.Equal(FanPhase.DropCheck, engine.Evaluate(Start.AddSeconds(101), 70).Phase);
     }
 
     [Fact]

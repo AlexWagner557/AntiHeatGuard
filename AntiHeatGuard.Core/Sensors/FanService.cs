@@ -7,6 +7,9 @@ internal sealed class FanService : IFanService
     private readonly MsiFanSource _msi;
     private readonly FanSnapshots _snapshots;
     private readonly FanControlEngine _control;
+    private readonly EmergencyCooling? _emergency;
+    private Action? _pendingRules;
+    private Action? _pendingSpeeds;
     private readonly SensorPollLoop _pollLoop;
     private readonly FanReading[] _readings;
 
@@ -20,12 +23,13 @@ internal sealed class FanService : IFanService
     }
 
     /// <summary>Выполняет блокирующее обнаружение вентиляторов вне UI-потока.</summary>
-    internal static Task<FanService> CreateAsync(Action<string>? log,
+    internal static Task<FanService> CreateAsync(EmergencyCooling emergency, Action<string>? log,
         string nameTemplate = "Вентилятор {0}", CancellationToken cancellationToken = default) =>
-        Task.Run(() => new FanService(log, nameTemplate), cancellationToken);
+        Task.Run(() => new FanService(emergency, log, nameTemplate), cancellationToken);
 
-    internal FanService(Action<string>? log, string nameTemplate = "Вентилятор {0}")
+    internal FanService(EmergencyCooling? emergency, Action<string>? log, string nameTemplate = "Вентилятор {0}")
     {
+        _emergency = emergency;
         try { _lhm = new FanHardwareSource(); }
         catch (Exception error)
         {
@@ -40,11 +44,13 @@ internal sealed class FanService : IFanService
         Readings = Array.AsReadOnly(_readings);
         _snapshots = new FanSnapshots(_readings.Length);
         _control = new FanControlEngine(_readings, new FanControlBackend(_lhm, _msi, controller),
-            (index, percent) => _snapshots.SamplingPercentBuffer[index] = percent, log);
+            (index, percent) => _snapshots.SamplingPercentBuffer[index] = percent, log,
+            _msi.Readings.Count == 2 ? MsiCoolerBoost.Create(log) : null);
         _pollLoop = new SensorPollLoop(Update, ReleaseSources, log);
         try
         {
-            Update();
+            ReadRpms();
+            _snapshots.Publish();
             ApplyLatest();
         }
         catch (Exception error)
@@ -56,30 +62,52 @@ internal sealed class FanService : IFanService
     public void StartPolling(int intervalMs = 2000)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(intervalMs);
-        if (_readings.Length > 0) _pollLoop.Start(intervalMs);
+        if (_readings.Length == 0) return;
+        _pollLoop.Start(intervalMs);
+        if (_emergency is null) return;
+        _emergency.Changed += _pollLoop.RequestUpdate;
+        if (_emergency.IsActive) _pollLoop.RequestUpdate();
     }
 
-    public void Configure(IReadOnlyList<FanRule> rules, Func<string, float?> temperatureOf) =>
-        _control.Configure(rules, temperatureOf);
+    public void Configure(IReadOnlyList<FanRule> rules, Func<string, float?> temperatureOf)
+    {
+        // UI редактирует исходные правила. Состояние управления меняет только поток опроса.
+        var snapshot = rules.Select(rule => rule.Clone()).ToArray();
+        Interlocked.Exchange(ref _pendingRules, () => _control.Configure(snapshot, temperatureOf));
+    }
 
-    public void SetStaticSpeeds(IReadOnlyDictionary<string, int>? speeds) =>
-        _control.SetStaticSpeeds(speeds);
+    public void SetStaticSpeeds(IReadOnlyDictionary<string, int>? speeds)
+    {
+        var snapshot = speeds is null ? null : new Dictionary<string, int>(speeds);
+        Interlocked.Exchange(ref _pendingSpeeds, () => _control.SetStaticSpeeds(snapshot));
+    }
 
     // Вызывается только на UI-потоке. Worker не изменяет FanReading.
     public bool ApplyLatest() => _snapshots.ApplyTo(_readings);
 
-    public Task StopAsync() => _pollLoop.StopAsync();
+    public Task StopAsync()
+    {
+        if (_emergency is not null) _emergency.Changed -= _pollLoop.RequestUpdate;
+        return _pollLoop.StopAsync();
+    }
 
     private void Update()
+    {
+        Interlocked.Exchange(ref _pendingRules, null)?.Invoke();
+        Interlocked.Exchange(ref _pendingSpeeds, null)?.Invoke();
+        _control.Update(DateTime.UtcNow, _emergency?.IsActive == true);
+        ReadRpms();
+        _control.RecordEmergencyRpms(_snapshots.SamplingBuffer);
+        if (_snapshots.Publish()) FansChanged?.Invoke();
+    }
+
+    private void ReadRpms()
     {
         var rpms = _snapshots.SamplingBuffer;
         Array.Clear(rpms);
         var lhmCount = _lhm?.Readings.Count ?? 0;
         if (lhmCount > 0) _lhm!.ReadRpms(rpms.AsSpan(0, lhmCount));
         _msi.ReadRpms(rpms.AsSpan(lhmCount));
-
-        _control.Update(DateTime.Now);
-        if (_snapshots.Publish()) FansChanged?.Invoke();
     }
 
     private void ReleaseSources()

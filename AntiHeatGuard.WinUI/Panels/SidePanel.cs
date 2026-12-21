@@ -8,7 +8,7 @@ namespace AntiHeatGuard.WinUI;
 internal sealed class SidePanel : UserControl
 {
     internal SidePanel(string title, UIElement body, string? primaryText,
-        Action? primaryAction, Action closeAction, string closeText = "Отмена")
+        Action? primaryAction, Action closeAction, string? closeText = null)
     {
         var root = new Grid { Padding = new Thickness(28, 24, 28, 24), RowSpacing = 20 };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -33,7 +33,7 @@ internal sealed class SidePanel : UserControl
             Height = 36,
             VerticalAlignment = VerticalAlignment.Top
         };
-        ToolTipService.SetToolTip(close, "Закрыть");
+        ToolTipService.SetToolTip(close, Loc.T("common.close"));
         close.Click += (_, _) => closeAction();
         Grid.SetColumn(close, 1);
         header.Children.Add(close);
@@ -69,7 +69,7 @@ internal sealed class SidePanel : UserControl
         }
         var cancel = new Button
         {
-            Content = closeText,
+            Content = closeText ?? Loc.T("common.cancel"),
             MinWidth = 120,
             MinHeight = 40,
             Padding = new Thickness(22, 9, 22, 9)
@@ -82,7 +82,7 @@ internal sealed class SidePanel : UserControl
     }
 
     internal static SidePanel Message(string title, string message, string? primaryText,
-        Action? primaryAction, Action closeAction, string closeText = "Отмена") =>
+        Action? primaryAction, Action closeAction, string? closeText = null) =>
         new(title, new TextBlock
         {
             Text = message,

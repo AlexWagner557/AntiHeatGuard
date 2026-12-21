@@ -40,7 +40,7 @@ internal static class AppComposition
         }
 
         var sensors = await SensorService.CreateAsync(Log);
-        var fans = await FanService.CreateAsync(Log, strings.T("fan.name"));
+        var fans = await FanService.CreateAsync(sensors.Emergency, Log, strings.T("fan.name"));
         settings.ApplyTo(sensors.Readings);
         settings.ApplyToFans(fans.Readings);
 

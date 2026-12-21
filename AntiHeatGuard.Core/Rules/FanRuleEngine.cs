@@ -31,7 +31,7 @@ public sealed class FanRuleEngine
     private float _heldPercent;
     private float _transitionFrom;
     private float _transitionTarget;
-    private int _transitionSeconds;
+    private double _transitionSeconds;
     private bool _transitioning;
 
     public FanRuleEngine(FanRule rule)
@@ -44,15 +44,32 @@ public sealed class FanRuleEngine
 
     internal FanDecision Evaluate(DateTime now, float? temperature)
     {
-        var hot = temperature is { } value && value >= _rule.EnterTemp;
+        // Потеря показания не подтверждает охлаждение. Сохраняем последнюю
+        // скорость до возврата датчика, затем заново проверяем падение.
+        if (temperature is null || !float.IsFinite(temperature.Value))
+        {
+            if (_phase is FanPhase.Idle or FanPhase.Arming)
+            {
+                Reset();
+                return Rest();
+            }
+            _phase = FanPhase.Boost;
+            _transitioning = false;
+            return new FanDecision(_phase, true, _currentPercent);
+        }
+
+        var hot = temperature.Value >= _rule.EnterTemp;
         switch (_phase)
         {
             case FanPhase.Idle:
-                if (hot)
+                if (!hot) return Rest();
+                if (_rule.ArmSeconds <= 0)
                 {
-                    _phase = FanPhase.Arming;
-                    _hotSince = now;
+                    _phase = FanPhase.Boost;
+                    return BoostAt(now, temperature.Value);
                 }
+                _phase = FanPhase.Arming;
+                _hotSince = now;
                 return Rest();
 
             case FanPhase.Arming:
@@ -115,6 +132,19 @@ public sealed class FanRuleEngine
         }
     }
 
+    // После аварии не возвращаемся к базовой скорости скачком и не ждём нового нагрева.
+    internal void ResumeAfterEmergency(DateTime now, float? temperature)
+    {
+        _currentPercent = 100;
+        _transitioning = false;
+        _phase = FanPhase.Boost;
+        if (temperature < _rule.EnterTemp)
+        {
+            _phase = FanPhase.RampingDown;
+            StartTransition(now, _rule.BaselinePercent, _rule.RampDownSeconds);
+        }
+    }
+
     /// <summary>Сброс накопленных фаз, задержек и переходов в исходное состояние покоя.</summary>
     internal void Reset()
     {
@@ -137,11 +167,17 @@ public sealed class FanRuleEngine
     {
         UpdateTransition(now);
         var target = Math.Clamp(Ramp(temperature), 0, 100);
-        if (!_transitioning && Math.Abs(target - _currentPercent) >= 0.01f)
-            StartTransition(now, target, _rule.RampUpSeconds);
-        else if (_transitioning && Math.Abs(target - _transitionTarget) >= 0.01f)
-            StartTransition(now, target, _rule.RampUpSeconds);
-        return TransitionDecision(FanPhase.Boost, now);
+        var previousTarget = _transitioning ? _transitionTarget : _currentPercent;
+        if (Math.Abs(target - previousTarget) >= 0.01f)
+        {
+            var rising = target > _currentPercent;
+            double seconds = rising ? _rule.RampUpSeconds : _rule.RampDownSeconds;
+            // Если направление сохранилось, новая цель не отодвигает конец перехода.
+            if (_transitioning && rising == (_transitionTarget > _transitionFrom))
+                seconds = _transitionSeconds - (now - _transitionStarted).TotalSeconds;
+            StartTransition(now, target, seconds);
+        }
+        return new FanDecision(FanPhase.Boost, true, _currentPercent);
     }
 
     private FanDecision CoolingAt(DateTime now, float? temperature = null, bool hot = false)
@@ -172,7 +208,7 @@ public sealed class FanRuleEngine
         _transitioning = false;
     }
 
-    private void StartTransition(DateTime now, float target, int seconds)
+    private void StartTransition(DateTime now, float target, double seconds)
     {
         _transitionStarted = now;
         _transitionFrom = _currentPercent;
@@ -196,7 +232,8 @@ public sealed class FanRuleEngine
     {
         if (!_transitioning) return;
         var progress = Math.Clamp((now - _transitionStarted).TotalSeconds / _transitionSeconds, 0, 1);
-        var eased = EasingFunctions.Evaluate(_rule.EasingCurve, progress);
+        // Back и Elastic могут выходить за границы заданного диапазона.
+        var eased = Math.Clamp(EasingFunctions.Evaluate(_rule.EasingCurve, progress), 0, 1);
         var value = _transitionFrom + (_transitionTarget - _transitionFrom) * eased;
         _currentPercent = (float)Math.Clamp(value, 0, 100);
         if (progress < 1) return;

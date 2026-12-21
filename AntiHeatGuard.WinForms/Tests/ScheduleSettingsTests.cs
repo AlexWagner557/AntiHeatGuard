@@ -72,7 +72,7 @@ public sealed class ScheduleSettingsTests
     public void DailyTaskXmlContainsDescriptionTimeAndWorkingDirectory()
     {
         var path = @"C:\Tools & Apps\updater.exe";
-        var xml = ScheduledTaskDefinition.Daily(ScheduleIdentity.ShutdownTask,
+        var xml = ScheduledTaskDefinition.Daily(ScheduleIdentity.ProgramTask("test"),
             path, "/quiet & now", "04:05", elevated: false);
         var document = XDocument.Parse(xml);
         XNamespace ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
@@ -85,6 +85,43 @@ public sealed class ScheduleSettingsTests
             .Element(ns + "WorkingDirectory")!.Value);
         Assert.Contains("T04:05:00", xml);
         Assert.Contains("LeastAvailable", xml);
+        Assert.Equal("true", document.Descendants(ns + "StartWhenAvailable").Single().Value);
+    }
+
+    [Theory]
+    [InlineData("04:00", 3, 59, "2026-12-31T04:00:00")]
+    [InlineData("04:00", 4, 0, "2027-01-01T04:00:00")]
+    [InlineData("04:00", 8, 16, "2027-01-01T04:00:00")]
+    [InlineData("04:00", 9, 34, "2027-01-01T04:00:00")]
+    [InlineData("00:00", 23, 59, "2027-01-01T00:00:00")]
+    [InlineData("04:45", 4, 1, "2026-12-31T04:45:00")]
+    public void DailyShutdownWarnsAtNextLocalTimeAndSkipsMissedRuns(
+        string time, int hour, int minute, string expected)
+    {
+        Assert.True(ScheduleTime.TryParse(time, out var clock));
+        var now = new DateTime(2026, 12, 31, hour, minute, 0, DateTimeKind.Local);
+        var task = XDocument.Parse(ScheduledTaskDefinition.DailyShutdown(clock, now));
+        XNamespace ns = task.Root!.Name.Namespace;
+        string Value(string name) => task.Descendants(ns + name).Single().Value;
+
+        Assert.Equal(expected, Value("StartBoundary"));
+        Assert.Equal("1", Value("DaysInterval"));
+        Assert.Equal("false", Value("StartWhenAvailable"));
+        Assert.Equal("false", Value("WakeToRun"));
+        Assert.Equal("InteractiveToken", Value("LogonType"));
+        Assert.Equal(ScheduleService.ShutdownExecutable, Value("Command"));
+        Assert.Equal("/s /f /t 60", Value("Arguments"));
+    }
+
+    [Fact]
+    public void InvalidShutdownTimeCannotEnableDefaultShutdown()
+    {
+        var settings = new AppSettings();
+        settings.Schedules.DailyShutdownEnabled = true;
+        settings.Schedules.DailyShutdownTime = "25:00";
+        SettingsNormalization.Apply(settings);
+        Assert.False(settings.Schedules.DailyShutdownEnabled);
+        Assert.Equal("04:00", settings.Schedules.DailyShutdownTime);
     }
 
     [Fact]

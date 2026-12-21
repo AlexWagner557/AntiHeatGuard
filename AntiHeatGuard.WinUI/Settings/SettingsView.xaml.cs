@@ -1,0 +1,488 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
+using SysTempControl;
+
+namespace AntiHeatGuard.WinUI;
+
+/// <summary>Навигация и загрузка разделов настроек при первом открытии.</summary>
+public sealed partial class SettingsView : UserControl
+{
+    private readonly App _app;
+    private readonly SettingsPagesViewModel _pages;
+    private IntPtr WindowHandle => Microsoft.UI.Win32Interop.GetWindowFromWindowId(XamlRoot.ContentIslandEnvironment.AppWindowId);
+    private TaskCompletionSource<bool>? _panelCompletion;
+    private readonly HashSet<string> _initializedPages = ["General"];
+    private FrameworkElement _currentPage;
+    private bool _loading = true;
+    private bool _closed;
+
+    public SettingsView()
+    {
+        InitializeComponent();
+        _app = (App)Application.Current;
+        _pages = new SettingsPagesViewModel(_app.Settings, new SettingsActions(
+            _app.ChangeLanguage, _app.SetLogging, _app.SetDisplayMode, _app.SetWidgetStyle,
+            _app.SetTopMost, _app.SetWidgetShadow, _app.SetShutdownTimer, _app.SetKeepAwake, _app.SetOverheat,
+            _app.SetTransparency, _app.SetAccentTint, _app.SetAccentOnly));
+        GeneralPage.DataContext = _pages.General;
+        _currentPage = GeneralPage;
+        RootGrid.Loaded += OnSettingsLoaded;
+        _loading = false;
+    }
+
+    internal void OnWindowClosed()
+    {
+        _closed = true;
+        CloseSidePanel();
+    }
+
+    private void OnSettingsLoaded(object sender, RoutedEventArgs args)
+    {
+        RootGrid.Loaded -= OnSettingsLoaded;
+        _ = LoadLanguagesAsync();
+        _ = LoadAutostartAsync();
+    }
+
+    private async Task LoadLanguagesAsync()
+    {
+        var languages = await Task.Run(() => Strings.Available());
+        if (_closed) return;
+        foreach (var (code, name) in languages)
+            LanguageCombo.Items.Add(new ComboBoxItem { Content = name, Tag = code });
+        SelectLanguage();
+    }
+
+    private void SelectLanguage()
+    {
+        LanguageCombo.SelectedItem = LanguageCombo.Items.Cast<ComboBoxItem>()
+            .FirstOrDefault(item => Equals(item.Tag, _app.Settings.Language));
+    }
+
+    private void ReloadSettings()
+    {
+        _loading = true;
+        _pages.Load(_app.Settings);
+        SelectLanguage();
+        if (FansPage is not null) LoadFanModes();
+        if (ProfilesPage is not null) LoadGroups();
+        if (SchedulesPage is not null) LoadSchedules();
+        if (PowerPage is not null) UpdatePowerEditors();
+        _loading = false;
+    }
+
+    private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || LanguageCombo.SelectedItem is not ComboBoxItem { Tag: string code }) return;
+        if (!string.Equals(code, _app.Settings.Language, StringComparison.Ordinal)) _app.ChangeLanguage(code);
+    }
+
+    internal void OnLanguageChanged()
+    {
+        CloseSidePanel();
+        if (AboutPage is not null) UpdateVersion();
+        RefreshFanModes();
+        if (ProfilesPage is not null) LoadGroups();
+        if (SchedulesPage is not null)
+        {
+            LoadSchedules();
+            ScheduleStatus.Text = "";
+        }
+        if (HardwarePage is not null) LoadHardware();
+    }
+
+    private void UpdateVersion() =>
+        VersionText.Text = Loc.T("about.version", GetType().Assembly.GetName().Version?.ToString(3) ?? "3.1.2");
+
+    private void LoadHardware() =>
+        HardwarePage.DataContext = new HardwareViewModel(
+            _app.Sensors.Devices, _app.Sensors.Readings, _app.Fans.Readings, Loc.Current);
+
+    private void LoadFanModes()
+    {
+        var settings = _app.Settings;
+        var modeChoices = settings.Profiles
+            .Select(profile => new ModeChoice(profile.Name, Loc.ModeName(profile.Name))).ToList();
+        FanModeCombo.ItemsSource = modeChoices;
+        var selected = _app.AppliedMode ?? settings.ActiveProfile;
+        FanModeCombo.SelectedItem = modeChoices.FirstOrDefault(choice => choice.Name == selected)
+            ?? modeChoices.FirstOrDefault();
+        ShowProfileSummary((FanModeCombo.SelectedItem as ModeChoice)?.Name);
+    }
+
+    private void ShowProfileSummary(string? name)
+    {
+        var profile = ProfileLibrary.Find(_app.Settings.Profiles, name);
+        if (profile is null)
+        {
+            SelectedProfileSummary.Text = Loc.T("profile.none");
+            return;
+        }
+
+        SelectedProfileSummary.Text =
+            Loc.T("profile.summaryBaseline", profile.BaselinePercent) +
+            Loc.T("profile.summaryRange", profile.EnterTemp, profile.FullSpeedTemp,
+                profile.MinPercent, profile.MaxPercent) +
+            Loc.T("profile.summaryBoost",
+                Loc.T(profile.CpuBoostEnabled ? "common.enabled" : "common.disabled"),
+                Loc.T(profile.GpuBoostEnabled ? "common.enabled" : "common.disabled")) +
+            Loc.T("profile.summaryConfirm", profile.ArmSeconds, profile.DropConfirmSeconds) +
+            Loc.T("profile.summaryRamp", profile.RampUpSeconds, profile.ReleaseSeconds, profile.RampDownSeconds) +
+            Loc.T("profile.summaryEasing", EasingFunctions.Normalize(profile.EasingCurve));
+    }
+
+    private void LoadGroups()
+    {
+        var labels = _app.Settings.ProfileGroups
+            .Select(group => $"{group.Name} → {Loc.ModeName(group.ProfileName)}").ToArray();
+        GroupsItems.ItemsSource = labels;
+        GroupsEmptyText.Visibility = labels.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    internal void RefreshFanModes()
+    {
+        if (FansPage is null) return;
+        _loading = true;
+        LoadFanModes();
+        _loading = false;
+    }
+
+    private void NavigationView_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
+    {
+        if (args.InvokedItemContainer is not NavigationViewItem item) return;
+        if (item.Tag is string tag) ShowPage(tag);
+    }
+
+    private void ShowPage(string tag)
+    {
+        // x:Load откладывает создание раздела до первого обращения по имени.
+        if (FindName(tag + "Page") is not FrameworkElement page || page == _currentPage) return;
+        if (_initializedPages.Add(tag)) InitializePage(tag);
+        _currentPage.Visibility = Visibility.Collapsed;
+        _currentPage = page;
+        page.Visibility = Visibility.Visible;
+        ContentScroll.ChangeView(null, 0, null, true);
+    }
+
+    private void InitializePage(string tag)
+    {
+        switch (tag)
+        {
+            case "Widget":
+                WidgetPage.DataContext = _pages.Widget;
+                break;
+            case "Sensors":
+                SensorsItems.ItemsSource = _app.Sensors.Readings;
+                break;
+            case "Fans":
+                FansItems.ItemsSource = _app.Fans.Readings;
+                RefreshFanModes();
+                break;
+            case "Hardware":
+                LoadHardware();
+                break;
+            case "Profiles":
+                LoadGroups();
+                break;
+            case "Power":
+                PowerPage.DataContext = _pages.Power;
+                _pages.Power.PropertyChanged += (_, args) =>
+                {
+                    if (args.PropertyName is nameof(PowerSettingsViewModel.IsShutdownCustom)
+                        or nameof(PowerSettingsViewModel.IsAwakeCustom)) UpdatePowerEditors();
+                };
+                UpdatePowerEditors();
+                break;
+            case "Schedules":
+                LoadSchedules();
+                break;
+            case "Appearance":
+                AppearancePage.DataContext = _pages.Appearance;
+                break;
+            case "About":
+                UpdateVersion();
+                break;
+        }
+    }
+
+    internal void ApplyAppearance(AppSettings settings)
+    {
+        if (!settings.UiTransparency)
+            RootGrid.Background = (Brush)Application.Current.Resources["ApplicationPageBackgroundThemeBrush"];
+        else if (settings.UiAccentOnly)
+            RootGrid.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        else
+            RootGrid.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(217, 31, 31, 31));
+
+        string[] keys = ["SystemAccentColor", "SystemAccentColorLight1", "SystemAccentColorLight2",
+            "SystemAccentColorLight3", "SystemAccentColorDark1", "SystemAccentColorDark2", "SystemAccentColorDark3"];
+        var resources = RootGrid.Resources ??= new ResourceDictionary();
+        var accent = settings.UiAccent ?? "";
+        if (accent.StartsWith('#') && AcrylicAppearance.TryParseColor(accent, out var color))
+            foreach (var key in keys) resources[key] = color;
+        else
+            foreach (var key in keys) resources.Remove(key);
+    }
+
+    private async Task LoadAutostartAsync()
+    {
+        try
+        {
+            var enabled = await Autostart.IsEnabledAsync();
+            if (!_closed) ShowAutostartState(enabled);
+        }
+        catch (Exception error)
+        {
+            System.Diagnostics.Debug.WriteLine(error);
+        }
+        finally
+        {
+            if (!_closed) AutostartToggle.IsEnabled = true;
+        }
+    }
+
+    private void ShowAutostartState(bool enabled)
+    {
+        AutostartToggle.Toggled -= AutostartToggle_Toggled;
+        try { AutostartToggle.IsOn = enabled; }
+        finally { AutostartToggle.Toggled += AutostartToggle_Toggled; }
+    }
+
+    private async void AutostartToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        var desired = AutostartToggle.IsOn;
+        AutostartToggle.IsEnabled = false;
+        var error = await Autostart.SetAsync(desired);
+        AutostartToggle.IsEnabled = true;
+        if (error is null) return;
+        ShowAutostartState(!desired);
+        await ShowMessage(Loc.T("menu.autostart"), error);
+    }
+
+    private void Sensor_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_loading && sender is ToggleSwitch { DataContext: SensorReading reading } toggle
+            && toggle.IsOn != reading.Enabled)
+            _app.SelectSensor(reading, toggle.IsOn);
+    }
+
+    private void Fan_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_loading && sender is ToggleSwitch { DataContext: FanReading fan } toggle
+            && toggle.IsOn != fan.Enabled)
+            _app.SelectFan(fan, toggle.IsOn);
+    }
+
+    private void FanModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (FanModeCombo.SelectedItem is not ModeChoice choice) return;
+        ShowProfileSummary(choice.Name);
+        if (!_loading) _app.SelectFanMode(choice.Name);
+    }
+
+    private void UpdatePowerEditors()
+    {
+        ShutdownMinutes.Visibility = _pages.Power.IsShutdownCustom ? Visibility.Visible : Visibility.Collapsed;
+        AwakeMinutes.Visibility = _pages.Power.IsAwakeCustom ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void EditProfiles_Click(object sender, RoutedEventArgs e)
+    {
+        var panel = new ProfilesPanel(_app.Settings.Profiles, CloseSidePanel);
+        panel.Saved += profiles =>
+        {
+            _app.UpdateProfiles(profiles);
+            ReloadSettings();
+            CloseSidePanel();
+        };
+        ShowSidePanel(panel);
+    }
+
+    private void EditGroups_Click(object sender, RoutedEventArgs e)
+    {
+        var panel = new GroupsPanel(_app.Settings.ProfileGroups,
+            _app.Settings.Profiles, CloseSidePanel);
+        panel.Saved += groups =>
+        {
+            _app.UpdateGroups(groups);
+            ReloadSettings();
+            CloseSidePanel();
+        };
+        ShowSidePanel(panel);
+    }
+
+    private void LoadSchedules()
+    {
+        var wasLoading = _loading;
+        _loading = true;
+        var schedules = _app.Settings.Schedules;
+        DailyShutdownToggle.IsOn = schedules.DailyShutdownEnabled;
+        DailyShutdownTime.Time = ScheduleTime.TryParse(schedules.DailyShutdownTime, out var time)
+            ? time : new TimeSpan(4, 0, 0);
+        var labels = schedules.Programs.Select(program =>
+            $"{(program.Enabled ? "●" : "○")} {program.Name} — {Loc.T("schedules.dailyAt", program.Time)}; {program.Path}").ToArray();
+        ScheduledProgramsItems.ItemsSource = labels;
+        SchedulesEmptyText.Visibility = labels.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _loading = wasLoading;
+    }
+
+    private async void DailyShutdownToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        _app.Settings.Schedules.DailyShutdownEnabled = DailyShutdownToggle.IsOn;
+        await ApplyScheduleChangesAsync();
+    }
+
+    private async void DailyShutdownTime_Changed(object sender, object e)
+    {
+        if (_loading) return;
+        _app.Settings.Schedules.DailyShutdownTime = DailyShutdownTime.Time.ToString(@"hh\:mm");
+        await ApplyScheduleChangesAsync();
+    }
+
+    private void EditSchedules_Click(object sender, RoutedEventArgs e)
+    {
+        var panel = new SchedulesPanel(_app.Settings.Schedules.Programs, WindowHandle, CloseSidePanel);
+        panel.Saved += async programs =>
+        {
+            var error = await _app.UpdateSchedulesAsync(programs);
+            LoadSchedules();
+            CloseSidePanel();
+            if (error is not null) await ShowMessage(Loc.T("ui.scheduler"), error);
+        };
+        ShowSidePanel(panel);
+    }
+
+    private async Task ApplyScheduleChangesAsync()
+    {
+        ScheduleStatus.Text = Loc.T("schedules.applying");
+        var error = await _app.ApplySchedulesAsync();
+        ScheduleStatus.Text = error ?? Loc.T("schedules.synced");
+        if (error is not null) await ShowMessage(Loc.T("ui.scheduler"), error);
+    }
+
+    private async void ClearSchedules_Click(object sender, RoutedEventArgs e)
+    {
+        if (!await ConfirmAsync(Loc.T("schedules.clearConfirmTitle"), Loc.T("schedules.clearConfirm"),
+                Loc.T("schedules.deleteTasks"), Loc.T("common.cancel"))) return;
+        ScheduleStatus.Text = Loc.T("schedules.deleting");
+        var error = await _app.ClearScheduledTasksAsync();
+        ReloadSettings();
+        ShowAutostartState(false);
+        ScheduleStatus.Text = error ?? Loc.T("schedules.cleared");
+        if (error is not null) await ShowMessage(Loc.T("schedules.clearTitle"), error);
+    }
+
+    private async void Export_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var path = NativeFileDialog.SaveJson(WindowHandle, "anti-heat-guard-settings.json");
+            if (path is null) return;
+            await _app.ExportSettings(path);
+            await ShowMessage(Loc.T("ui.export"), Loc.T("export.success"));
+        }
+        catch (Exception error)
+        {
+            await ShowMessage(Loc.T("ui.export"), error.Message);
+        }
+    }
+
+    private async void Import_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var path = NativeFileDialog.OpenJson(WindowHandle);
+            if (path is null) return;
+            await _app.ImportSettings(path);
+            ReloadSettings();
+            await ShowMessage(Loc.T("ui.import"), Loc.T("import.success"));
+        }
+        catch (Exception error)
+        {
+            await ShowMessage(Loc.T("ui.import"), error.Message);
+        }
+    }
+
+    private async void Reset_Click(object sender, RoutedEventArgs e)
+    {
+        if (!await ConfirmAsync(Loc.T("reset.title"), Loc.T("reset.message"),
+                Loc.T("ui.reset"), Loc.T("common.cancel"))) return;
+        await _app.ResetSettings();
+        await Autostart.SetAsync(true);
+        ReloadSettings();
+        ShowAutostartState(true);
+    }
+
+    private async void CheckUpdates_Click(object sender, RoutedEventArgs e)
+    {
+        CheckUpdatesButton.IsEnabled = false;
+        UpdateLink.Visibility = Visibility.Collapsed;
+        UpdateStatus.Text = Loc.T("updates.checking");
+        try
+        {
+            var release = await _app.CheckForUpdatesAsync();
+            var current = GetType().Assembly.GetName().Version ?? new Version(3, 1, 1);
+            UpdateStatus.Text = UpdateService.IsNewer(release.Version, current)
+                ? Loc.T("updates.available", release.Version.ToString(3))
+                : Loc.T("updates.none", release.Tag);
+            UpdateLink.NavigateUri = new Uri(release.Url);
+            UpdateLink.Visibility = Visibility.Visible;
+        }
+        catch (Exception error)
+        {
+            UpdateStatus.Text = Loc.T("updates.failed", error.Message);
+        }
+        finally
+        {
+            CheckUpdatesButton.IsEnabled = true;
+        }
+    }
+
+    private async Task ShowMessage(string title, string message) =>
+        await ConfirmAsync(title, message, null, "OK");
+
+    private Task<bool> ConfirmAsync(string title, string message,
+        string? primaryText, string closeText)
+    {
+        CloseSidePanel();
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _panelCompletion = completion;
+        ShowSidePanel(SidePanel.Message(title, message, primaryText,
+            () =>
+            {
+                _panelCompletion?.TrySetResult(true);
+                CloseSidePanel();
+            }, CloseSidePanel, closeText));
+        return completion.Task;
+    }
+
+    private void ShowSidePanel(UIElement panel)
+    {
+        SidePanelContent.Content = panel;
+        PanelHost.Visibility = Visibility.Visible;
+        SidePanelBorder.RenderTransform = new TranslateTransform { X = 64 };
+        var slide = new DoubleAnimation
+        {
+            From = 64,
+            To = 0,
+            Duration = new Duration(TimeSpan.FromMilliseconds(180)),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        Storyboard.SetTarget(slide, SidePanelBorder);
+        Storyboard.SetTargetProperty(slide, "(UIElement.RenderTransform).(TranslateTransform.X)");
+        new Storyboard { Children = { slide } }.Begin();
+    }
+
+    private void CloseSidePanel()
+    {
+        PanelHost.Visibility = Visibility.Collapsed;
+        SidePanelContent.Content = null;
+        _panelCompletion?.TrySetResult(false);
+        _panelCompletion = null;
+    }
+
+    private sealed record ModeChoice(string Name, string Label);
+}

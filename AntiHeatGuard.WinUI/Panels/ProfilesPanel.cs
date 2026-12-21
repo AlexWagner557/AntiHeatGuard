@@ -27,7 +27,7 @@ internal sealed class ProfilesPanel : UserControl
     private readonly ToggleSwitch _gpuBoost = BoostToggle();
     private readonly ComboBox _curve = new() { Width = 300, MinWidth = 300 };
     private readonly Polyline _curvePreview = new() { StrokeThickness = 2, Width = 260, Height = 130 };
-    private readonly Button _delete = new() { Content = "Удалить", MinWidth = 110 };
+    private readonly Button _delete = new() { Content = Loc.T("common.delete"), MinWidth = 110 };
     private bool _updating;
 
     internal event Action<IReadOnlyList<CoolingProfile>>? Saved;
@@ -44,29 +44,29 @@ internal sealed class ProfilesPanel : UserControl
         var content = new StackPanel { Spacing = 14 };
         content.Children.Add(new TextBlock
         {
-            Text = "Параметры и переключатели усиления относятся к выбранному профилю. При выключенном усилении вентилятор держит базовую скорость.",
+            Text = Loc.T("profiles.intro"),
             TextWrapping = TextWrapping.Wrap,
             Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
         });
-        AddRow(content, "Профиль", _selector);
-        AddRow(content, "Название", _name);
-        AddRow(content, "Усиление вентилятора CPU", _cpuBoost);
-        AddRow(content, "Усиление вентилятора GPU", _gpuBoost);
-        AddRow(content, "Начать усиление, °C", _enterTemp);
-        AddRow(content, "Полная скорость при, °C", _fullTemp);
-        AddRow(content, "Скорость на пороге, %", _minPercent);
-        AddRow(content, "Максимальная скорость, %", _maxPercent);
-        AddRow(content, "Базовая скорость в покое, %", _baselinePercent);
-        AddRow(content, "Подтверждение нагрева, с", _armSeconds);
-        AddRow(content, "Подтверждение падения, с", _dropConfirmSeconds);
-        AddRow(content, "Удержание после падения, с", _releaseSeconds);
-        AddRow(content, "Плавное повышение, с", _rampUpSeconds);
-        AddRow(content, "Плавное снижение, с", _rampDownSeconds);
-        AddRow(content, "Кривая плавности", _curve);
+        AddRow(content, Loc.T("profiles.profile"), _selector);
+        AddRow(content, Loc.T("profiles.name"), _name);
+        AddRow(content, Loc.T("profiles.cpuBoost"), _cpuBoost);
+        AddRow(content, Loc.T("profiles.gpuBoost"), _gpuBoost);
+        AddRow(content, Loc.T("profiles.startBoost"), _enterTemp);
+        AddRow(content, Loc.T("profiles.fullSpeedAt"), _fullTemp);
+        AddRow(content, Loc.T("profiles.speedAtThreshold"), _minPercent);
+        AddRow(content, Loc.T("profiles.maximumSpeed"), _maxPercent);
+        AddRow(content, Loc.T("profiles.baselineIdle"), _baselinePercent);
+        AddRow(content, Loc.T("profiles.heatConfirm"), _armSeconds);
+        AddRow(content, Loc.T("profiles.dropConfirm"), _dropConfirmSeconds);
+        AddRow(content, Loc.T("profiles.holdAfterDrop"), _releaseSeconds);
+        AddRow(content, Loc.T("profiles.rampUp"), _rampUpSeconds);
+        AddRow(content, Loc.T("profiles.rampDown"), _rampDownSeconds);
+        AddRow(content, Loc.T("profiles.easingCurve"), _curve);
 
         content.Children.Add(new TextBlock
         {
-            Text = "График функции: время →, изменение скорости ↑",
+            Text = Loc.T("profiles.graphHint"),
             Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
         });
         content.Children.Add(new Border
@@ -80,13 +80,13 @@ internal sealed class ProfilesPanel : UserControl
         });
 
         var manage = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        var add = new Button { Content = "Добавить копию", MinWidth = 150 };
+        var add = new Button { Content = Loc.T("profiles.addCopy"), MinWidth = 150 };
         add.Click += (_, _) => AddProfile();
         _delete.Click += (_, _) => DeleteProfile();
         manage.Children.Add(add);
         manage.Children.Add(_delete);
         content.Children.Add(manage);
-        Content = new SidePanel("Динамические профили", content, "Сохранить",
+        Content = new SidePanel(Loc.T("ui.dynamicProfiles"), content, Loc.T("common.save"),
             CommitAndValidate, () => { Cancelled?.Invoke(); close(); });
 
         foreach (var profile in _state.Items) _selector.Items.Add(profile.Name);
@@ -202,8 +202,8 @@ internal sealed class ProfilesPanel : UserControl
 
     private static ToggleSwitch BoostToggle() => new()
     {
-        OnContent = "Включено",
-        OffContent = "Выключено",
+        OnContent = Loc.T("common.enabled"),
+        OffContent = Loc.T("common.disabled"),
         MinWidth = 240,
         HorizontalAlignment = HorizontalAlignment.Right
     };

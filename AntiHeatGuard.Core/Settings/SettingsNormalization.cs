@@ -26,8 +26,11 @@ internal static class SettingsNormalization
         settings.ActiveStaticPreset ??= "";
         settings.Power ??= new PowerSettings();
         settings.Schedules ??= new ScheduleSettings();
-        settings.Schedules.DailyShutdownTime = ScheduleTime.Normalize(
-            settings.Schedules.DailyShutdownTime, "04:00");
+        if (!ScheduleTime.TryParse(settings.Schedules.DailyShutdownTime, out _))
+        {
+            settings.Schedules.DailyShutdownEnabled = false;
+            settings.Schedules.DailyShutdownTime = "04:00";
+        }
         settings.Schedules.Programs ??= [];
         settings.Schedules.ManagedProgramTasks = (settings.Schedules.ManagedProgramTasks ?? [])
             .Where(ScheduleIdentity.IsManagedProgramTask)

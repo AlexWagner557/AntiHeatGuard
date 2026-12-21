@@ -1,199 +1,187 @@
 namespace SysTempControl;
 
-/// <summary>Исполняет динамические и статические режимы, не владея циклом опроса.</summary>
+/// <summary>Один владелец управления каждым вентилятором. Приоритет у аварийного охлаждения.</summary>
 internal sealed class FanControlEngine
 {
-    private readonly FanReading[] _readings;
     private readonly IFanControlBackend _backend;
+    private readonly MsiCoolerBoost? _boost;
     private readonly Action<int, float?> _publishPercent;
     private readonly Action<string>? _log;
-    private FanRuntime[] _runtimes = [];
-    private FanRuntime[] _staticRuntimes = [];
-    private Dictionary<string, int>? _staticSpeeds;
+    private readonly FanRuntime[] _fans;
     private Func<string, float?> _temperatureOf = _ => null;
+    private bool _emergency;
 
     internal FanControlEngine(IReadOnlyList<FanReading> readings, IFanControlBackend backend,
-        Action<int, float?> publishPercent, Action<string>? log)
+        Action<int, float?> publishPercent, Action<string>? log, MsiCoolerBoost? boost = null)
     {
-        _readings = readings.ToArray();
         _backend = backend;
+        _boost = boost;
         _publishPercent = publishPercent;
         _log = log;
+        _fans = readings.Select((fan, index) => (fan, index))
+            .Where(item => item.fan.Controllable)
+            .Select(item => new FanRuntime(item.fan, item.index, backend.FanNumberOf(item.fan)))
+            .ToArray();
     }
 
     internal void Configure(IReadOnlyList<FanRule> rules, Func<string, float?> temperatureOf)
     {
         _temperatureOf = temperatureOf;
-        var previousRuntimes = _runtimes;
-        var previousStaticRuntimes = _staticRuntimes;
-        var runtimes = new List<FanRuntime>();
-        foreach (var rule in rules)
+        foreach (var fan in _fans)
         {
-            var index = Array.FindIndex(_readings, reading => reading.Id == rule.FanId);
-            if (index < 0)
-            {
-                _log?.Invoke($"Правило без вентилятора: {rule.FanId}");
-                continue;
-            }
-
-            var fan = _readings[index];
-            var previous = previousRuntimes.FirstOrDefault(item => item.Fan.Id == fan.Id);
-            runtimes.Add(new FanRuntime
-            {
-                Rule = rule,
-                Engine = new FanRuleEngine(rule),
-                Fan = fan,
-                Index = index,
-                FanNumber = _backend.FanNumberOf(fan),
-                Controlling = previous?.Controlling ?? false,
-                LastPercent = previous?.LastPercent ?? 0
-            });
+            fan.Rule = rules.FirstOrDefault(rule => rule.FanId == fan.Reading.Id);
+            fan.Engine = fan.Rule is null ? null : new FanRuleEngine(fan.Rule);
         }
-
-        _runtimes = runtimes.ToArray();
-        _staticRuntimes = _readings
-            .Select((fan, index) => (fan, index))
-            .Where(item => item.fan.Controllable)
-            .Select(item =>
-            {
-                var previous = previousStaticRuntimes.FirstOrDefault(runtime => runtime.Fan.Id == item.fan.Id);
-                return new FanRuntime
-                {
-                    Fan = item.fan,
-                    Index = item.index,
-                    FanNumber = _backend.FanNumberOf(item.fan),
-                    Controlling = previous?.Controlling ?? false,
-                    LastPercent = previous?.LastPercent ?? 0
-                };
-            })
-            .ToArray();
-        ApplyStaticTargets();
+        foreach (var rule in rules)
+            if (!_fans.Any(fan => fan.Reading.Id == rule.FanId))
+                _log?.Invoke($"Правило без управляемого вентилятора: {rule.FanId}");
     }
 
     internal void SetStaticSpeeds(IReadOnlyDictionary<string, int>? speeds)
     {
-        _staticSpeeds = speeds is { Count: > 0 }
-            ? new Dictionary<string, int>(speeds, StringComparer.Ordinal)
-            : null;
-        ApplyStaticTargets();
+        foreach (var fan in _fans)
+            fan.StaticPercent = speeds is not null && speeds.TryGetValue(fan.Reading.Id, out var value)
+                ? value : null;
     }
 
-    internal void Update(DateTime now)
+    internal void Update(DateTime now, bool emergency = false)
     {
-        foreach (var runtime in _runtimes)
+        var returning = _emergency && !emergency;
+        if (returning) ReportEmergencyRpms();
+        _emergency = emergency;
+        var boosting = emergency && _boost?.TryEnable() == true;
+        foreach (var fan in _fans)
         {
-            if (runtime.Rule is null || runtime.Engine is null) continue;
-            if (StaticallyControlled(runtime.Fan.Id))
+            try
             {
-                if (runtime.Controlling) ReleaseControl(runtime);
-                continue;
+                // Cooler Boost действует на оба вентилятора MSI поверх текущих кривых.
+                if (boosting && fan.Number > 0) continue;
+                var target = emergency ? 100 : ProfileTarget(fan, now, returning);
+                if (target is { } percent) Apply(fan, percent);
+                else if (fan.LastPercent.HasValue) ReleaseControl(fan);
             }
-
-            if (!runtime.Rule.Enabled)
+            catch (Exception error)
             {
-                runtime.Engine.Reset();
-                ApplyDecision(runtime, new FanDecision(FanPhase.Idle,
-                    runtime.Rule.BaselinePercent > 0, runtime.Rule.BaselinePercent));
-                continue;
+                // Сбой одного контроллера не должен мешать включению остальных.
+                _log?.Invoke($"Вентилятор {fan.Reading.DisplayName}: {error.Message}");
             }
-
-            var temperature = _temperatureOf(runtime.Rule.SensorId);
-            ApplyDecision(runtime, runtime.Engine.Evaluate(now, temperature));
         }
 
-        foreach (var runtime in _staticRuntimes)
+        // Сначала готовим актуальные кривые под Boost, затем снимаем его.
+        if (!emergency && _boost?.TryRestore() == false) boosting = true;
+        foreach (var fan in _fans)
+            Publish(fan, boosting && fan.Number > 0 ? 100 : fan.LastPercent);
+    }
+
+    private void Publish(FanRuntime fan, int? percent)
+    {
+        if (fan.PublishedPercent == percent) return;
+        fan.PublishedPercent = percent;
+        _publishPercent(fan.Index, percent);
+    }
+
+    private int? ProfileTarget(FanRuntime fan, DateTime now, bool returning)
+    {
+        if (fan.StaticPercent.HasValue) return fan.StaticPercent;
+        if (fan.Rule is not { } rule || fan.Engine is not { } engine) return null;
+        if (!rule.Enabled)
         {
-            if (runtime.StaticPercent is not { } percent)
+            engine.Reset();
+            return rule.BaselinePercent > 0 ? (int)Math.Round(rule.BaselinePercent) : null;
+        }
+
+        var temperature = _temperatureOf(rule.SensorId);
+        if (returning && fan.PublishedPercent == 100)
+            engine.ResumeAfterEmergency(now, temperature);
+        var decision = engine.Evaluate(now, temperature);
+        return decision.ApplyControl ? (int)Math.Round(decision.Percent) : null;
+    }
+
+    private void Apply(FanRuntime fan, int percent)
+    {
+        percent = Math.Clamp(percent, 0, 100);
+        if (fan.LastPercent == percent) return;
+        if (!_backend.TryApply(fan.Reading, fan.Number, percent, out var error))
+        {
+            _log?.Invoke($"Вентилятор {fan.Reading.DisplayName}: {error}");
+            return;
+        }
+
+        fan.LastPercent = percent;
+    }
+
+    internal void RecordEmergencyRpms(ReadOnlySpan<float?> rpms)
+    {
+        if (!_emergency || _log is null) return;
+        foreach (var fan in _fans)
+        {
+            if (rpms[fan.Index] is not { } rpm || !float.IsFinite(rpm) || rpm < 0) continue;
+            if (fan.PeakRpm is null || rpm > fan.PeakRpm) fan.PeakRpm = rpm;
+        }
+    }
+
+    private void ReportEmergencyRpms()
+    {
+        foreach (var fan in _fans)
+        {
+            if (_log is not null)
             {
-                if (runtime.Controlling) ReleaseControl(runtime);
-                continue;
+                var peak = fan.PeakRpm is { } rpm ? $"{rpm:F0} об/мин" : "нет показаний";
+                _log($"Аварийное охлаждение: {fan.Reading.DisplayName}, максимум по тахометру: {peak}");
             }
-            ApplyDecision(runtime, new FanDecision(FanPhase.Boost, true, percent));
+            fan.PeakRpm = null;
         }
     }
 
     internal void ReleaseControls()
     {
-        foreach (var runtime in _runtimes)
-            if (runtime.Controlling) ReleaseControl(runtime);
-        foreach (var runtime in _staticRuntimes)
-            if (runtime.Controlling) ReleaseControl(runtime);
-    }
-
-    private void ApplyStaticTargets()
-    {
-        foreach (var runtime in _staticRuntimes)
+        if (_emergency) ReportEmergencyRpms();
+        _emergency = false;
+        try
         {
-            runtime.StaticPercent = _staticSpeeds is not null
-                && _staticSpeeds.TryGetValue(runtime.Fan.Id, out var percent)
-                ? percent
-                : null;
+            foreach (var fan in _fans)
+            {
+                if (fan.LastPercent.HasValue) ReleaseControl(fan);
+                Publish(fan, fan.LastPercent);
+            }
+        }
+        finally
+        {
+            _boost?.RestoreOnExit();
         }
     }
 
-    private bool StaticallyControlled(string fanId) =>
-        _staticSpeeds is not null && _staticSpeeds.ContainsKey(fanId);
-
-    private void ApplyDecision(FanRuntime runtime, FanDecision decision)
+    private void ReleaseControl(FanRuntime fan)
     {
-        if (!decision.ApplyControl)
+        if (fan.Number > 0)
         {
-            if (runtime.Controlling) ReleaseControl(runtime);
+            // MSI использует общий флаг пользовательских кривых.
+            var others = _fans.Any(other => other != fan && other.Number > 0 && other.LastPercent.HasValue);
+            if (!others && !_backend.ReleaseMsi(out var error))
+            {
+                _log?.Invoke($"Вентилятор {fan.Reading.DisplayName}: не отпущен: {error}");
+                return;
+            }
+        }
+        else if (!_backend.ReleaseLhm(fan.Reading))
+        {
+            _log?.Invoke($"Вентилятор {fan.Reading.DisplayName}: контрол недоступен");
             return;
         }
 
-        var percent = (int)Math.Round(decision.Percent);
-        if (runtime.Controlling && percent == runtime.LastPercent) return;
-        if (_backend.TryApply(runtime.Fan, runtime.FanNumber, percent, out var error))
-        {
-            runtime.Controlling = true;
-            runtime.LastPercent = percent;
-            _publishPercent(runtime.Index, percent);
-        }
-        else _log?.Invoke($"Вентилятор {runtime.Fan.DisplayName}: {error}");
+        fan.LastPercent = null;
     }
 
-    private void ReleaseControl(FanRuntime runtime)
+    private sealed class FanRuntime(FanReading reading, int index, int number)
     {
-        string error;
-        bool released;
-        if (runtime.FanNumber > 0)
-        {
-            var others = _runtimes.Any(other =>
-                    other != runtime && other.Controlling && other.FanNumber > 0)
-                || _staticRuntimes.Any(other =>
-                    other != runtime && other.Controlling && other.FanNumber > 0);
-            if (others)
-            {
-                released = true;
-                error = "";
-            }
-            else released = _backend.ReleaseMsi(out error);
-        }
-        else
-        {
-            released = _backend.ReleaseLhm(runtime.Fan);
-            error = released ? "" : "контрол недоступен";
-        }
-
-        runtime.Controlling = false;
-        var sameFanControlled = _runtimes.Any(other =>
-                other != runtime && other.Index == runtime.Index && other.Controlling)
-            || _staticRuntimes.Any(other =>
-                other != runtime && other.Index == runtime.Index && other.Controlling);
-        if (!sameFanControlled) _publishPercent(runtime.Index, null);
-        if (!released) _log?.Invoke($"Вентилятор {runtime.Fan.DisplayName}: не отпущен: {error}");
-    }
-
-    private sealed class FanRuntime
-    {
+        internal readonly FanReading Reading = reading;
+        internal readonly int Index = index;
+        internal readonly int Number = number;
         internal FanRule? Rule;
         internal FanRuleEngine? Engine;
-        internal required FanReading Fan;
-        internal int Index;
-        internal int FanNumber = -1;
-        internal bool Controlling;
-        internal int LastPercent;
+        internal int? LastPercent;
+        internal int? PublishedPercent;
         internal int? StaticPercent;
+        internal float? PeakRpm;
     }
 }

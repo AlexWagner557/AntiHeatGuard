@@ -18,6 +18,27 @@ public sealed class CoolingModeCoordinatorTests
         coordinator.SelectFanMode(ProfileLibrary.Moderate, ProfileLibrary.Optimal);
         Assert.Equal(ProfileLibrary.Moderate, coordinator.ManualModeName());
         Assert.Equal(ProfileLibrary.Optimal, coordinator.AppliedMode);
+
+        coordinator.ApplyDesiredMode(null);
+        Assert.Equal(ProfileLibrary.Moderate, coordinator.AppliedMode);
+    }
+
+    [Fact]
+    public void DeletingManualProfileDuringAutomaticModeRestoresAnExistingProfile()
+    {
+        var settings = Settings();
+        settings.ActiveProfile = ProfileLibrary.Optimal;
+        var coordinator = Coordinator(settings, new FakeFanService());
+        coordinator.Initialize();
+        coordinator.ApplyDesiredMode(ProfileLibrary.Aggressive);
+
+        coordinator.UpdateProfiles(settings.Profiles.Where(p => p.Name != ProfileLibrary.Optimal).ToArray(),
+            ProfileLibrary.Aggressive);
+
+        Assert.Equal(ProfileLibrary.Aggressive, coordinator.AppliedMode);
+        Assert.Equal(ProfileLibrary.Moderate, settings.ActiveProfile);
+        coordinator.ApplyDesiredMode(null);
+        Assert.Equal(settings.ActiveProfile, coordinator.AppliedMode);
     }
 
     [Fact]
@@ -107,7 +128,39 @@ public sealed class CoolingModeCoordinatorTests
 
     private static CoolingModeCoordinator Coordinator(AppSettings settings, IFanControlService fans,
         IReadOnlyList<SensorReading>? sensors = null) =>
-        new(settings, sensors ?? [], fans, new FakeSettingsStore(), new FakeDiagnosticLog());
+        new(settings, new FakeSensors(sensors ?? []), fans, new FakeSettingsStore(), new FakeDiagnosticLog());
+
+    [Fact]
+    public void CoolingReadsPublishedTemperaturesBeforeUiAppliesThem()
+    {
+        var settings = Settings();
+        settings.FanRules.Add(new FanRule { FanId = "fan", SensorId = "cpu" });
+        var cpu = Sensor("cpu", SensorGroup.Cpu);
+        cpu.Temperature = 40;
+        var sensors = new FakeSensors([cpu]);
+        var fans = new FakeFanService();
+        var coordinator = new CoolingModeCoordinator(settings, sensors, fans,
+            new FakeSettingsStore(), new FakeDiagnosticLog());
+        coordinator.Initialize();
+
+        sensors.Snapshots.SamplingBuffer[0] = 90;
+        sensors.Snapshots.Publish();
+        Assert.Equal(40f, cpu.Temperature);
+        Assert.Equal(90f, fans.TemperatureOf!("cpu"));
+        Assert.Null(fans.TemperatureOf("unknown"));
+    }
+
+    private sealed class FakeSensors(IReadOnlyList<SensorReading> readings) : ISensorService
+    {
+        internal TemperatureSnapshots Snapshots { get; } = new(readings.Count);
+        public IReadOnlyList<SensorReading> Readings => readings;
+        public IReadOnlyList<HardwareDevice> Devices => [];
+        public float? LatestTemperature(int index) => Snapshots.Latest(index);
+        public event Action? Changed { add { } remove { } }
+        public bool ApplyLatest() => Snapshots.ApplyTo(Readings);
+        public void StartPolling(int intervalMs = 2000) { }
+        public Task StopAsync() => Task.CompletedTask;
+    }
 
     private sealed class FakeSettingsStore : ISettingsStore
     {
@@ -127,7 +180,9 @@ public sealed class CoolingModeCoordinatorTests
     {
         internal IReadOnlyDictionary<string, int>? StaticSpeeds { get; private set; }
         public IReadOnlyList<FanReading> Readings { get; } = [];
-        public void Configure(IReadOnlyList<FanRule> rules, Func<string, float?> temperatureOf) { }
+        public Func<string, float?>? TemperatureOf { get; private set; }
+        public void Configure(IReadOnlyList<FanRule> rules, Func<string, float?> temperatureOf) =>
+            TemperatureOf = temperatureOf;
         public void SetStaticSpeeds(IReadOnlyDictionary<string, int>? speeds) => StaticSpeeds = speeds;
     }
 }

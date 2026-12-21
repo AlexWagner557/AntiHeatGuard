@@ -29,6 +29,16 @@ public sealed class SchedulerProcessTests
     }
 
     [Fact]
+    public async Task RussianOemOutputIsDecodedCorrectly()
+    {
+        var process = PowerShell("[Console]::Out.Write('ОШИБКА: задание не найдено')");
+        var result = await SchedulerProcess.RunAsync(process, TimeSpan.FromSeconds(15));
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("ОШИБКА: задание не найдено", result.Output);
+    }
+
+    [Fact]
     public void AutostartXmlContainsAhgMetadataAndInteractiveLogon()
     {
         var path = @"C:\Program Files\Температура\AntiHeatGuard.exe";
@@ -40,6 +50,7 @@ public sealed class SchedulerProcessTests
         Assert.Contains("HighestAvailable", xml);
         Assert.Contains("InteractiveToken", xml);
         Assert.Contains("PT15S", xml);
+        Assert.Contains("encoding=\"UTF-16\"", xml);
         Assert.Contains(Autostart.TaskName, xml);
     }
 

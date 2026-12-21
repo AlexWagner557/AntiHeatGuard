@@ -55,7 +55,8 @@ internal sealed class GroupProfileMonitor : IGroupProfileMonitor
 
     public void Configure(IReadOnlyList<ProfileGroup> groups)
     {
-        lock (_gate) _groups = groups;
+        var snapshot = groups.Select(GroupsEditorState.Clone).ToArray();
+        lock (_gate) _groups = snapshot;
         RequestEvaluation();
     }
 
@@ -99,11 +100,13 @@ internal sealed class GroupProfileMonitor : IGroupProfileMonitor
         catch (Exception error)
         {
             _log($"Список процессов недоступен: {error.Message}");
+            return;
         }
 
         var changed = false;
         lock (_gate)
         {
+            if (!ReferenceEquals(groups, _groups)) return;
             if (_match != match)
             {
                 _match = match;

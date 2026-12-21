@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
+using System.Text;
 
 namespace SysTempControl;
 
@@ -16,6 +18,11 @@ internal static class SchedulerProcess
         startInfo.CreateNoWindow = true;
         startInfo.RedirectStandardOutput = true;
         startInfo.RedirectStandardError = true;
+        // schtasks и cmd на русской Windows выводят OEM, а не UTF-8/ANSI.
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        var consoleEncoding = Encoding.GetEncoding(CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
+        startInfo.StandardOutputEncoding = consoleEncoding;
+        startInfo.StandardErrorEncoding = consoleEncoding;
         try
         {
             deadline.Token.ThrowIfCancellationRequested();

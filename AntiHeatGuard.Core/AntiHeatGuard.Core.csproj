@@ -6,10 +6,10 @@
     <Nullable>enable</Nullable>
     <RootNamespace>SysTempControl</RootNamespace>
     <PlatformTarget>x64</PlatformTarget>
-    <Version>3.1.0</Version>
-    <AssemblyVersion>3.1.0.0</AssemblyVersion>
-    <FileVersion>3.1.0.0</FileVersion>
-    <InformationalVersion>3.1.0</InformationalVersion>
+    <Version>3.1.2</Version>
+    <AssemblyVersion>3.1.2.0</AssemblyVersion>
+    <FileVersion>3.1.2.0</FileVersion>
+    <InformationalVersion>3.1.2</InformationalVersion>
     <Description>Ядро Anti Heat Guard: датчики, вентиляторы, правила, настройки, локализация — без UI.</Description>
   </PropertyGroup>
 

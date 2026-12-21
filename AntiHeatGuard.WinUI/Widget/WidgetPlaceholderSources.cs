@@ -10,8 +10,8 @@ internal static class WidgetPlaceholderSources
     internal static IDisplayRow[] Create() =>
     [
         Sensor("Int", "CPU", SensorGroup.Cpu),
-        Sensor("Ram0", "Память 0", SensorGroup.Memory),
-        Sensor("Ram2", "Память 2", SensorGroup.Memory),
+        Sensor("Ram0", Loc.T("sensor.memory", 0), SensorGroup.Memory),
+        Sensor("Ram2", Loc.T("sensor.memory", 2), SensorGroup.Memory),
         Sensor("GPU", "GPU Intel", SensorGroup.GpuDiscrete),
         Sensor("GPUm", "GPU 5070 M", SensorGroup.GpuDiscrete),
         Sensor("NVMe", "NVMe", SensorGroup.Storage),
@@ -31,7 +31,7 @@ internal static class WidgetPlaceholderSources
     private static FanReading Fan(int number) => new()
     {
         Id = $"placeholder-fan-{number}",
-        DisplayName = $"Вентилятор {number}",
+        DisplayName = Loc.T("fan.name", number),
         ShortName = $"Fan{number}"
     };
 }

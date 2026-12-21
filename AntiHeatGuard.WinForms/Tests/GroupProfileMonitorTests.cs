@@ -110,6 +110,26 @@ public sealed class GroupProfileMonitorLifecycleTests
         Assert.Equal("Агрессивный", monitor.CurrentMatch);
     }
 
+    [Fact]
+    public async Task EditingGroupsDuringScanDoesNotChangePublishedConfiguration()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var unblock = new ManualResetEventSlim();
+        using var monitor = new GroupProfileMonitor(_ => { }, () =>
+        {
+            entered.TrySetResult();
+            if (!unblock.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
+            return new HashSet<string> { "game" };
+        });
+        var group = new ProfileGroup { ProfileName = "Агрессивный", Programs = ["game"] };
+        monitor.Configure([group]);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        group.Programs.Clear();
+        unblock.Set();
+        await monitor.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("Агрессивный", monitor.CurrentMatch);
+    }
+
     private static class InterlockedExtensions
     {
         internal static void Max(ref int location, int value)

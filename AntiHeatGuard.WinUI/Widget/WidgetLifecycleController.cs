@@ -20,6 +20,9 @@ internal sealed class WidgetLifecycleController
         _uiDiagnostics = uiDiagnostics;
     }
 
+    internal bool IsMoving => _widget?.IsMoving == true;
+    internal event Action? MoveFinished;
+
     internal void SetMode(string mode)
     {
         if (mode == "Tray") _widget?.HideWidget();
@@ -44,6 +47,7 @@ internal sealed class WidgetLifecycleController
         {
             _widget = new WidgetWindow(_sources, _uiDiagnostics);
             _widget.PositionChanged += SavePosition;
+            _widget.MoveFinished += () => MoveFinished?.Invoke();
             _widget.CloseRequested += () => _widget?.HideWidget();
             _widget.Closed += (_, _) => _widget = null;
             _widget.ApplySettings(_settings);
