@@ -25,7 +25,7 @@ public sealed partial class SettingsView : UserControl
         _pages = new SettingsPagesViewModel(_app.Settings, new SettingsActions(
             _app.ChangeLanguage, _app.SetLogging, _app.SetDisplayMode, _app.SetWidgetStyle,
             _app.SetTopMost, _app.SetWidgetShadow, _app.SetShutdownTimer, _app.SetKeepAwake, _app.SetOverheat,
-            _app.SetTransparency, _app.SetAccentTint, _app.SetAccentOnly));
+            _app.SetTransparency, _app.SetAccentTint, _app.SetAccentOnly, _app.SetResources));
         GeneralPage.DataContext = _pages.General;
         _currentPage = GeneralPage;
         RootGrid.Loaded += OnSettingsLoaded;
@@ -35,6 +35,7 @@ public sealed partial class SettingsView : UserControl
     internal void OnWindowClosed()
     {
         _closed = true;
+        _app.ResourceWidget.RowsChanged -= LoadResourceItems;
         CloseSidePanel();
     }
 
@@ -60,10 +61,14 @@ public sealed partial class SettingsView : UserControl
             .FirstOrDefault(item => Equals(item.Tag, _app.Settings.Language));
     }
 
+    internal void ReloadWidgetSettings() => _pages.Widget.Load(_app.Settings);
+
     private void ReloadSettings()
     {
         _loading = true;
         _pages.Load(_app.Settings);
+        if (TemperaturePage is not null) LoadTemperatureItems();
+        if (ResourcesPage is not null) LoadResourceItems();
         SelectLanguage();
         if (FansPage is not null) LoadFanModes();
         if (ProfilesPage is not null) LoadGroups();
@@ -82,6 +87,8 @@ public sealed partial class SettingsView : UserControl
     {
         CloseSidePanel();
         if (AboutPage is not null) UpdateVersion();
+        if (TemperaturePage is not null) LoadTemperatureItems();
+        if (ResourcesPage is not null) LoadResourceItems();
         RefreshFanModes();
         if (ProfilesPage is not null) LoadGroups();
         if (SchedulesPage is not null)
@@ -93,7 +100,7 @@ public sealed partial class SettingsView : UserControl
     }
 
     private void UpdateVersion() =>
-        VersionText.Text = Loc.T("about.version", GetType().Assembly.GetName().Version?.ToString(3) ?? "3.1.2");
+        VersionText.Text = Loc.T("about.version", System.Diagnostics.FileVersionInfo.GetVersionInfo(GetType().Assembly.Location).ProductVersion?.Split('+')[0] ?? "3.2.0");
 
     private void LoadHardware() =>
         HardwarePage.DataContext = new HardwareViewModel(
@@ -159,6 +166,8 @@ public sealed partial class SettingsView : UserControl
         // x:Load откладывает создание раздела до первого обращения по имени.
         if (FindName(tag + "Page") is not FrameworkElement page || page == _currentPage) return;
         if (_initializedPages.Add(tag)) InitializePage(tag);
+        else if (tag == "Resources" && _app.ResourceWidget.DiscoveryFailed)
+            _app.ResourceWidget.Configure();
         _currentPage.Visibility = Visibility.Collapsed;
         _currentPage = page;
         page.Visibility = Visibility.Visible;
@@ -169,14 +178,17 @@ public sealed partial class SettingsView : UserControl
     {
         switch (tag)
         {
-            case "Widget":
-                WidgetPage.DataContext = _pages.Widget;
+            case "Temperature":
+                TemperaturePage.DataContext = _pages.Widget;
+                LoadTemperatureItems();
                 break;
-            case "Sensors":
-                SensorsItems.ItemsSource = _app.Sensors.Readings;
+            case "Resources":
+                ResourcesPage.DataContext = _pages.Widget;
+                _app.ResourceWidget.RowsChanged += LoadResourceItems;
+                if (_app.ResourceWidget.DiscoveryFailed) _app.ResourceWidget.Configure();
+                LoadResourceItems();
                 break;
             case "Fans":
-                FansItems.ItemsSource = _app.Fans.Readings;
                 RefreshFanModes();
                 break;
             case "Hardware":
@@ -198,6 +210,7 @@ public sealed partial class SettingsView : UserControl
                 LoadSchedules();
                 break;
             case "Appearance":
+                SharedWidgetOptions.DataContext = _pages.Widget;
                 AppearancePage.DataContext = _pages.Appearance;
                 break;
             case "About":
@@ -225,20 +238,25 @@ public sealed partial class SettingsView : UserControl
             foreach (var key in keys) resources.Remove(key);
     }
 
-    private async Task LoadAutostartAsync()
+    private async Task<string?> LoadAutostartAsync()
     {
+        AutostartToggle.IsEnabled = false;
         try
         {
+            await _app.WaitForSchedulesAsync();
             var enabled = await Autostart.IsEnabledAsync();
-            if (!_closed) ShowAutostartState(enabled);
+            if (!_closed)
+            {
+                ShowAutostartState(enabled);
+                AutostartToggle.IsEnabled = true;
+                ToolTipService.SetToolTip(AutostartToggle, null);
+            }
+            return null;
         }
         catch (Exception error)
         {
-            System.Diagnostics.Debug.WriteLine(error);
-        }
-        finally
-        {
-            if (!_closed) AutostartToggle.IsEnabled = true;
+            if (!_closed) ToolTipService.SetToolTip(AutostartToggle, error.Message);
+            return error.Message;
         }
     }
 
@@ -255,24 +273,9 @@ public sealed partial class SettingsView : UserControl
         var desired = AutostartToggle.IsOn;
         AutostartToggle.IsEnabled = false;
         var error = await Autostart.SetAsync(desired);
-        AutostartToggle.IsEnabled = true;
-        if (error is null) return;
-        ShowAutostartState(!desired);
-        await ShowMessage(Loc.T("menu.autostart"), error);
-    }
-
-    private void Sensor_Toggled(object sender, RoutedEventArgs e)
-    {
-        if (!_loading && sender is ToggleSwitch { DataContext: SensorReading reading } toggle
-            && toggle.IsOn != reading.Enabled)
-            _app.SelectSensor(reading, toggle.IsOn);
-    }
-
-    private void Fan_Toggled(object sender, RoutedEventArgs e)
-    {
-        if (!_loading && sender is ToggleSwitch { DataContext: FanReading fan } toggle
-            && toggle.IsOn != fan.Enabled)
-            _app.SelectFan(fan, toggle.IsOn);
+        if (_closed) return;
+        var check = await LoadAutostartAsync();
+        if (!_closed && (error ?? check) is { } message) await ShowMessage(Loc.T("menu.autostart"), message);
     }
 
     private void FanModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -368,11 +371,23 @@ public sealed partial class SettingsView : UserControl
         if (!await ConfirmAsync(Loc.T("schedules.clearConfirmTitle"), Loc.T("schedules.clearConfirm"),
                 Loc.T("schedules.deleteTasks"), Loc.T("common.cancel"))) return;
         ScheduleStatus.Text = Loc.T("schedules.deleting");
-        var error = await _app.ClearScheduledTasksAsync();
-        ReloadSettings();
-        ShowAutostartState(false);
-        ScheduleStatus.Text = error ?? Loc.T("schedules.cleared");
-        if (error is not null) await ShowMessage(Loc.T("schedules.clearTitle"), error);
+        SettingsNavigation.IsEnabled = false;
+        try
+        {
+            var error = await _app.ClearScheduledTasksAsync();
+            if (_closed) return;
+            ReloadSettings();
+            var check = await LoadAutostartAsync();
+            if (_closed) return;
+            error ??= check;
+            if (AutostartToggle.IsOn) error ??= Loc.T("schedules.startupRemains");
+            ScheduleStatus.Text = error ?? Loc.T("schedules.cleared");
+            if (error is not null) await ShowMessage(Loc.T("schedules.clearTitle"), error);
+        }
+        finally
+        {
+            if (!_closed) SettingsNavigation.IsEnabled = true;
+        }
     }
 
     private async void Export_Click(object sender, RoutedEventArgs e)
@@ -424,7 +439,7 @@ public sealed partial class SettingsView : UserControl
         try
         {
             var release = await _app.CheckForUpdatesAsync();
-            var current = GetType().Assembly.GetName().Version ?? new Version(3, 1, 1);
+            var current = GetType().Assembly.GetName().Version ?? new Version(3, 2, 0);
             UpdateStatus.Text = UpdateService.IsNewer(release.Version, current)
                 ? Loc.T("updates.available", release.Version.ToString(3))
                 : Loc.T("updates.none", release.Tag);

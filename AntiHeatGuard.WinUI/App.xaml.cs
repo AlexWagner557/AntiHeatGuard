@@ -13,6 +13,7 @@ public partial class App : Application
     internal AppSettings Settings { get; private set; } = null!;
     internal string? AppliedMode => _cooling?.AppliedMode;
 
+    private Mutex? _instance;
     private ServiceProvider _services = null!;
     private ISettingsStore _store = null!;
     private IDiagnosticLog _log = null!;
@@ -21,10 +22,12 @@ public partial class App : Application
     private ReadingUpdateCoordinator? _readingUpdates;
     private ICoolingModeCoordinator? _cooling;
     private WidgetLifecycleController? _widgets;
+    internal ResourceWidgetController ResourceWidget { get; private set; } = null!;
     private TrayController? _tray;
     private IPowerService? _power;
     private IGroupProfileMonitor? _monitor;
     private IScheduleService _schedules = null!;
+    private Task _scheduleWork = Task.CompletedTask;
     private readonly IUpdateService _updates = new UpdateService();
     private DispatcherQueue? _dispatcherQueue;
     private MainWindow? _window;
@@ -50,6 +53,13 @@ public partial class App : Application
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
+        _instance = SingleInstance.TryAcquire();
+        if (_instance is null)
+        {
+            Exit();
+            return;
+        }
+
         _dispatcherQueue = DispatcherQueue.GetForCurrentThread();
         var bootstrap = await AppComposition.LoadAsync();
         Settings = bootstrap.Settings;
@@ -69,8 +79,13 @@ public partial class App : Application
         {
             if (_trayRefreshPending) _dispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, Refresh);
         };
+        _widgets.CloseRequested += ToggleTemperature;
         _widgets.SetMode(Settings.Mode);
-        _tray = new TrayController(BuildCommands(), _strings, _uiDiagnostics);
+        ResourceWidget = new ResourceWidgetController(Settings, _store, _uiDiagnostics, _dispatcherQueue, Log);
+        ResourceWidget.CloseRequested += ToggleResources;
+        ResourceWidget.RowsChanged += LoadTrayResources;
+        ResourceWidget.Configure();
+        RebuildTray();
         Refresh(); // Градусник и базовое меню не ждут обнаружение оборудования.
         _ = ApplySchedulesSafelyAsync();
         _ = InitializeHardwareAsync(bootstrap);
@@ -124,7 +139,7 @@ public partial class App : Application
     private T Get<T>() where T : notnull => _services.GetRequiredService<T>();
 
     private TrayMenuCommands BuildCommands() => new(
-        SelectSensor, SelectFan, SelectFanMode,
+        ToggleResources, ToggleTemperature, SelectWidgetItem, SelectFanMode,
         SetShutdownTimer, SetKeepAwake, ShowWindow, ExitApp);
 
     private void Refresh()
@@ -159,20 +174,24 @@ public partial class App : Application
         _window.Activate();
     }
 
-    internal void SelectSensor(SensorReading reading, bool enabled)
+    internal void SelectWidgetItem(IDisplayRow row, bool enabled)
     {
-        reading.Enabled = enabled;
-        Settings.CaptureFrom(Sensors.Readings);
+        switch (row)
+        {
+            case SensorReading sensor:
+                sensor.Enabled = enabled;
+                Settings.CaptureFrom(Sensors.Readings);
+                break;
+            case FanReading fan:
+                fan.Enabled = enabled;
+                Settings.CaptureFromFans(Fans.Readings);
+                break;
+            case ResourceReading resource:
+                Settings.SetResourceEnabled(resource, enabled);
+                break;
+        }
         SaveSettings();
-        Refresh();
-    }
-
-    internal void SelectFan(FanReading fan, bool enabled)
-    {
-        fan.Enabled = enabled;
-        Settings.CaptureFromFans(Fans.Readings);
-        SaveSettings();
-        Refresh();
+        if (row is not ResourceReading) Refresh();
     }
 
     internal void SelectFanMode(string name)
@@ -227,6 +246,31 @@ public partial class App : Application
     {
         _tray?.Dispose();
         _tray = new TrayController(BuildCommands(), _strings, _uiDiagnostics!);
+        LoadTrayTemperatures();
+        LoadTrayResources();
+    }
+
+    private void LoadTrayTemperatures()
+    {
+        IEnumerable<IDisplayRow> rows = _hardwareReady
+            ? Sensors.Readings.Cast<IDisplayRow>().Concat(Fans.Readings) : [];
+        _tray?.Temperature.SetRows(rows, Settings.TemperatureOrder);
+    }
+
+    private void LoadTrayResources() =>
+        _tray?.Resources.SetRows(ResourceWidget.Rows, Settings.ResourceOrder, ResourceWidget.DiscoveryFailed);
+
+    private void ToggleTemperature()
+    {
+        Settings.SetTemperatureWidget(Settings.Mode == "Tray");
+        SetDisplayMode(Settings.Mode);
+        _window?.ReloadWidgetSettings();
+    }
+
+    private void ToggleResources()
+    {
+        SetResources(!Settings.ResourcesEnabled, Settings.ResourcesStyle);
+        _window?.ReloadWidgetSettings();
     }
 
     internal void SetShutdownTimer(int minutes)
@@ -260,25 +304,55 @@ public partial class App : Application
         Refresh();
     }
 
+    private void ApplyWidgetSettings()
+    {
+        _widgets?.ApplySettings();
+        ResourceWidget.Configure();
+    }
+
+    internal void SaveWidgetOrder(bool resources)
+    {
+        SaveSettings();
+        if (resources)
+        {
+            ResourceWidget.Configure();
+            LoadTrayResources();
+        }
+        else
+        {
+            _widgets?.ApplySettings();
+            LoadTrayTemperatures();
+        }
+    }
+
+    internal void SetResources(bool enabled, string style)
+    {
+        Settings.ResourcesEnabled = enabled;
+        Settings.ResourcesStyle = style;
+        _tray?.Resources.SetEnabled(enabled);
+        SaveSettings();
+        ResourceWidget.Configure();
+    }
+
     internal void SetWidgetStyle(string style)
     {
         Settings.WidgetStyle = style;
         SaveSettings();
-        _widgets?.ApplySettings();
+        ApplyWidgetSettings();
     }
 
     internal void SetTopMost(bool enabled)
     {
         Settings.WidgetTopMost = enabled;
         SaveSettings();
-        _widgets?.ApplySettings();
+        ApplyWidgetSettings();
     }
 
     internal void SetWidgetShadow(bool enabled)
     {
         Settings.WidgetShadow = enabled;
         SaveSettings();
-        _widgets?.ApplySettings();
+        ApplyWidgetSettings();
     }
 
     internal void SetTransparency(bool enabled)
@@ -286,7 +360,7 @@ public partial class App : Application
         Settings.UiTransparency = enabled;
         SaveSettings();
         _window?.ApplyAppearance(Settings);
-        _widgets?.ApplySettings();
+        ApplyWidgetSettings();
     }
 
     internal void SetAccentTint(string hex)
@@ -294,7 +368,7 @@ public partial class App : Application
         Settings.UiAccent = hex;
         SaveSettings();
         _window?.ApplyAppearance(Settings);
-        _widgets?.ApplySettings();
+        ApplyWidgetSettings();
     }
 
     internal void SetAccentOnly(bool enabled)
@@ -302,7 +376,7 @@ public partial class App : Application
         Settings.UiAccentOnly = enabled;
         SaveSettings();
         _window?.ApplyAppearance(Settings);
-        _widgets?.ApplySettings();
+        ApplyWidgetSettings();
     }
 
     internal void SetLogging(bool enabled)
@@ -318,11 +392,17 @@ public partial class App : Application
     {
         Settings.Language = code;
         _strings = Strings.Load(code, Log);
-        Loc.SetStrings(_strings);
+        ApplyLanguage();
         SaveSettings();
         RebuildTray();
         _window?.OnLanguageChanged();
         Refresh();
+    }
+
+    private void ApplyLanguage()
+    {
+        foreach (var fan in Fans.Readings) fan.Localize(_strings);
+        Loc.SetStrings(_strings);
     }
 
     internal void SetOverheat(bool enabled, float temperature, int seconds)
@@ -375,37 +455,46 @@ public partial class App : Application
         return await ApplySchedulesSafelyAsync();
     }
 
-    internal async Task<string?> ClearScheduledTasksAsync()
+    internal Task<string?> ClearScheduledTasksAsync()
+    {
+        Settings.CancelScheduledActions();
+        _power?.Configure(Settings.Power);
+        Refresh();
+        return ApplySchedulesSafelyAsync(clear: true);
+    }
+
+    private Task<string?> ApplySchedulesSafelyAsync(bool clear = false)
+    {
+        // Если пользователь сразу выйдет, следующему запуску уже известны его настройки.
+        SaveSettings();
+        var work = SyncSchedulesAsync(clear);
+        _scheduleWork = work;
+        return work;
+    }
+
+    private async Task<string?> SyncSchedulesAsync(bool clear)
     {
         try
         {
-            var error = await _schedules.DeleteAllAsync(Settings.Schedules);
+            var error = clear
+                ? await _schedules.DeleteAllAsync(Settings.Schedules)
+                : await _schedules.ApplyAsync(Settings.Schedules);
             SaveSettings();
-            if (error is not null) Log($"Очистка заданий AHG: {error}");
-            Refresh();
+            await _store.FlushAsync();
+            if (error is not null) Log($"Планировщик AHG: {error}");
             return error;
         }
         catch (Exception error)
         {
-            Log($"Очистка заданий AHG: {error}");
+            Log($"Планировщик AHG: {error}");
             return error.Message;
         }
     }
 
-    private async Task<string?> ApplySchedulesSafelyAsync()
+    internal async Task WaitForSchedulesAsync()
     {
-        try
-        {
-            var error = await _schedules.ApplyAsync(Settings.Schedules);
-            SaveSettings();
-            if (error is not null) Log($"Синхронизация расписаний: {error}");
-            return error;
-        }
-        catch (Exception error)
-        {
-            Log($"Синхронизация расписаний: {error}");
-            return error.Message;
-        }
+        await _scheduleWork.ConfigureAwait(false);
+        await ScheduledTaskRunner.WaitForIdleAsync().ConfigureAwait(false);
     }
 
     private void ApplyLoadedSettings()
@@ -421,10 +510,10 @@ public partial class App : Application
             _cooling?.ApplyDesiredMode(match);
         _power?.Configure(Settings.Power);
         _strings = Strings.Load(Settings.Language, Log);
-        Loc.SetStrings(_strings);
+        ApplyLanguage();
         RebuildTray();
         _window?.OnLanguageChanged();
-        _widgets?.ApplySettings();
+        ApplyWidgetSettings();
         _widgets?.SetMode(Settings.Mode);
         _window?.ApplyAppearance(Settings);
         SaveSettings();
@@ -447,16 +536,21 @@ public partial class App : Application
         if (_exiting) return;
         _shutdown ??= new AppShutdownCoordinator(PrepareForExit,
         [
+            ("ресурсы", () => ResourceWidget.Stopped),
             ("датчики", () => Sensors?.StopAsync() ?? Task.CompletedTask),
             ("вентиляторы", () => Fans?.StopAsync() ?? Task.CompletedTask),
             ("группы программ", () => _monitor?.StopAsync() ?? Task.CompletedTask),
-            ("планировщик", () => ScheduledTaskRunner.WaitForIdleAsync()),
+            ("планировщик", WaitForSchedulesAsync),
             ("настройки", () => _store.FlushAsync()),
             ("журнал", () => _log.StopAsync())
         ], TimeSpan.FromSeconds(2), Log);
 
         try { await _shutdown.RunAsync(); }
-        finally { Exit(); }
+        finally
+        {
+            Exit();
+            _instance?.Dispose();
+        }
     }
 
     private void PrepareForExit()
@@ -469,6 +563,8 @@ public partial class App : Application
             _power.Expired -= OnPowerExpired;
             _power.Dispose();
         }
+        ResourceWidget.RowsChanged -= LoadTrayResources;
+        ResourceWidget.Stop();
         _widgets?.CloseForExit();
         _tray?.Dispose();
         _window?.Close();

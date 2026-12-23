@@ -66,6 +66,33 @@ public sealed class WidgetViewModelTests
     }
 
     [Fact]
+    public void HorizontalWidthsAreIndependentOfRpmAndTemperature()
+    {
+        var fan = new FanReading { Id = "fan", DisplayName = "Fan", ShortName = "Fan1" };
+        var cpu = SettingsTests.Reading("cpu");
+        using var widget = new WidgetViewModel([fan, cpu]);
+        widget.SetLayout("CompactH");
+        var fanRow = widget.Rows[0];
+        var cpuRow = widget.Rows[1];
+        Assert.Equal("00000", fanRow.CompactWidthSample);
+        Assert.Equal("000,0 C", cpuRow.CompactWidthSample);
+        var changes = new List<string?>();
+        foreach (var row in widget.Rows)
+            row.PropertyChanged += (_, args) => changes.Add(args.PropertyName);
+        foreach (var rpm in new float?[] { 0, 999, 1111, 1888, 6234, 10000, null })
+        {
+            fan.Rpm = rpm;
+            cpu.Temperature = rpm is null ? null : rpm >= 1888 ? 100.1f : 9.9f;
+            Assert.Equal(((IDisplayRow)fan).CompactValueText, fanRow.CompactValueText);
+            Assert.Equal(((IDisplayRow)cpu).CompactValueText, cpuRow.CompactValueText);
+        }
+        Assert.Contains(nameof(WidgetRowViewModel.CompactValueText), changes);
+        Assert.DoesNotContain(nameof(WidgetRowViewModel.CompactWidthSample), changes);
+        widget.SetLayout("CompactV");
+        Assert.All(widget.Rows, row => Assert.Empty(row.CompactWidthSample));
+    }
+
+    [Fact]
     public void SourceReplacementKeepsLayoutAndStopsOldSubscriptions()
     {
         var placeholder = SettingsTests.Reading("placeholder");

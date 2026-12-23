@@ -7,11 +7,18 @@ internal static class Autostart
     private const string LegacyTaskName = "SysTempControl";
     private const string LegacyRootTaskName = "AntiHeatGuard";
 
+    internal static readonly string[] TaskNames = [TaskName, LegacyTaskName, LegacyRootTaskName];
+
     internal static async Task<bool> IsEnabledAsync(CancellationToken cancellationToken = default)
     {
-        var result = await ScheduledTaskRunner.RunAsync(["/query", "/tn", TaskName], cancellationToken)
-            .ConfigureAwait(false);
-        return result.ExitCode == 0;
+        foreach (var name in TaskNames)
+        {
+            var result = await ScheduledTaskRunner.RunAsync(["/query", "/tn", name], cancellationToken)
+                .ConfigureAwait(false);
+            if (result.ExitCode == 0) return true;
+            if (!ScheduleService.IsMissing(result.Output)) throw new IOException(result.Output);
+        }
+        return false;
     }
 
     internal static async Task<string?> SetAsync(bool enable, CancellationToken cancellationToken = default)

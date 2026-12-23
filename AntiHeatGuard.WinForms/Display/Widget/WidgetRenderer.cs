@@ -12,6 +12,7 @@ internal sealed class WidgetRenderer : IDisposable
     private readonly Font _compactNameFont = new("Segoe UI", 13f, FontStyle.Regular, GraphicsUnit.Pixel);
     private readonly Font _compactValueFont = new(IconRenderer.DigitsFont, 15f, FontStyle.Bold, GraphicsUnit.Pixel);
     private readonly StringFormat _noWrap = new(StringFormatFlags.NoWrap);
+    private readonly StringFormat _rightAligned = new(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Far };
     private readonly StringFormat _nameFormat = new(StringFormatFlags.NoWrap)
     {
         Trimming = StringTrimming.EllipsisCharacter,
@@ -24,7 +25,7 @@ internal sealed class WidgetRenderer : IDisposable
     internal CompactWidgetLayout MeasureCompact(Graphics graphics, IReadOnlyList<IDisplayRow> rows, bool horizontal)
     {
         Prepare(graphics);
-        return CompactWidgetLayout.Measure(rows.Select(CompactWidgetLayout.TextRow.From).ToArray(), horizontal,
+        return CompactWidgetLayout.Measure(rows.Select(row => CompactWidgetLayout.TextRow.From(row, horizontal)).ToArray(), horizontal,
             (text, isValue) => graphics.MeasureString(text,
                 isValue ? _compactValueFont : _compactNameFont, PointF.Empty, _noWrap).Width);
     }
@@ -65,7 +66,9 @@ internal sealed class WidgetRenderer : IDisposable
             using var valueBrush = new SolidBrush(IconRenderer.ColorFor(row.Value, row.Thresholds));
 
             graphics.DrawString(entry.Text.Name, _compactNameFont, nameBrush, entry.Name, _noWrap);
-            graphics.DrawString(entry.Text.Value, _compactValueFont, valueBrush, entry.Value, _noWrap);
+            var text = layout.Horizontal ? row.CompactValueText : entry.Text.WidthSample;
+            graphics.DrawString(text, _compactValueFont, valueBrush, entry.Value,
+                layout.Horizontal ? _rightAligned : _noWrap);
             if (entry.After is { } separator)
                 graphics.DrawString(CompactWidgetLayout.Separator, _compactNameFont, nameBrush, separator, _noWrap);
         }
@@ -84,6 +87,7 @@ internal sealed class WidgetRenderer : IDisposable
         _compactNameFont.Dispose();
         _compactValueFont.Dispose();
         _noWrap.Dispose();
+        _rightAligned.Dispose();
         _nameFormat.Dispose();
     }
 }

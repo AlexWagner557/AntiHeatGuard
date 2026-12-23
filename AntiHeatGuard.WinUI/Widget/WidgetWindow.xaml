@@ -12,12 +12,44 @@
     <Grid.Resources>
         <local:BoolToVisibilityConverter x:Key="BoolToVisibility" />
         <local:DisplayColorBrushConverter x:Key="DisplayColorBrush" />
+        <local:CompactAlignmentConverter x:Key="CompactAlignment" />
         <FontFamily x:Key="ValueFont">ms-appx:///Assets/Orbitron-Bold.ttf#Orbitron</FontFamily>
+        <Style x:Key="CompactSeparator" TargetType="Border">
+            <Setter Property="Width" Value="1" />
+            <Setter Property="Height" Value="16" />
+            <Setter Property="Margin" Value="6,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Opacity" Value="0.35" />
+            <Setter Property="Background" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+        </Style>
+        <Style x:Key="CompactLabel" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Segoe UI" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="0,0,4,0" />
+        </Style>
+        <DataTemplate x:Key="NetworkTemplate">
+            <StackPanel Orientation="Horizontal" Height="{Binding RowHeight}"
+                        ToolTipService.ToolTip="{Binding ValueText, Mode=OneWay}">
+                <Border Style="{StaticResource CompactSeparator}"
+                        Visibility="{Binding ShowSeparator, Converter={StaticResource BoolToVisibility}}" />
+                <TextBlock Text="{Binding ShortName}" Style="{StaticResource CompactLabel}" />
+                <Grid VerticalAlignment="Center">
+                    <TextBlock Text="{Binding CompactWidthSample}" FontFamily="{StaticResource ValueFont}" FontSize="13"
+                               Opacity="0" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw" />
+                    <TextBlock Text="{Binding CompactValueText, Mode=OneWay}" FontFamily="{StaticResource ValueFont}" FontSize="13"
+                               Foreground="{Binding ValueColor, Converter={StaticResource DisplayColorBrush}}" />
+                </Grid>
+                <Border Width="42" Height="18" CornerRadius="2" Margin="4,0,0,0" VerticalAlignment="Center"
+                        Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                    <local:ResourceGraph />
+                </Border>
+            </StackPanel>
+        </DataTemplate>
         <DataTemplate x:Key="ReadingTemplate">
             <StackPanel Orientation="Horizontal">
-                <Border Width="1" Height="16" Margin="8,0"
-                        VerticalAlignment="Center" Opacity="0.35"
-                        Background="{ThemeResource TextFillColorSecondaryBrush}"
+                <Border Style="{StaticResource CompactSeparator}"
                         Visibility="{Binding ShowSeparator, Converter={StaticResource BoolToVisibility}}" />
 
                 <Grid Width="276" Height="{Binding RowHeight}"
@@ -49,15 +81,34 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="{Binding ShortName}" FontFamily="Segoe UI" FontSize="12"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                               VerticalAlignment="Center" Margin="0,0,4,0" TextWrapping="NoWrap" />
+                    <TextBlock Text="{Binding ShortName}" Style="{StaticResource CompactLabel}" />
+                    <!-- Образец задаёт ширину колонки независимо от текущих цифр. -->
+                    <TextBlock Grid.Column="1" Text="{Binding CompactWidthSample, Mode=OneWay}"
+                               FontFamily="{StaticResource ValueFont}" FontSize="14"
+                               Opacity="0" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw" />
                     <TextBlock Grid.Column="1" Text="{Binding CompactValueText, Mode=OneWay}"
+                               HorizontalAlignment="{Binding Resource, Converter={StaticResource CompactAlignment}}"
                                FontFamily="{StaticResource ValueFont}" FontSize="14"
                                Foreground="{Binding ValueColor, Converter={StaticResource DisplayColorBrush}}"
                                VerticalAlignment="Center" TextWrapping="NoWrap" />
                 </Grid>
             </StackPanel>
+        </DataTemplate>
+        <DataTemplate x:Key="ResourceTemplate">
+            <Grid Height="{Binding RowHeight}" ColumnDefinitions="78,*" ColumnSpacing="13">
+                <Border Height="52" VerticalAlignment="Center" BorderThickness="1"
+                        BorderBrush="{ThemeResource TextFillColorTertiaryBrush}" CornerRadius="2"
+                        Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                    <local:ResourceGraph />
+                </Border>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="{Binding Resource.Title}" FontSize="16" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding Resource.Description}" FontSize="12" TextTrimming="CharacterEllipsis"
+                               Visibility="{Binding Resource.HasDescription, Converter={StaticResource BoolToVisibility}}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Text="{Binding ValueText, Mode=OneWay}" FontSize="13" />
+                </StackPanel>
+            </Grid>
         </DataTemplate>
     </Grid.Resources>
 
@@ -70,8 +121,6 @@
             </ItemsControl.ItemsPanel>
         </ItemsControl>
         <ItemsControl x:Name="HorizontalItems"
-                      ItemsSource="{Binding Rows, Mode=OneWay}"
-                      ItemTemplate="{StaticResource ReadingTemplate}"
                       Visibility="{Binding IsHorizontal, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
             <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>

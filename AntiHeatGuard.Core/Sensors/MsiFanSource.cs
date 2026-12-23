@@ -30,6 +30,7 @@ internal sealed class MsiFanSource
             bindings.Add((new FanReading
             {
                 Id = $"msi-fan:{fan}",
+                Number = fan,
                 DisplayName = string.Format(nameTemplate, fan),
                 ShortName = $"Fan{fan}",
                 Controllable = true

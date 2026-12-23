@@ -15,7 +15,7 @@ namespace AntiHeatGuard.WinUI;
 public sealed partial class WidgetWindow : Window
 {
     private const int FullWidth = 300;
-    private const int FullRowHeight = 36;
+    private readonly bool _resources;
     private const int SurfaceCornerRadius = 8;
 
     private readonly IntPtr _hwnd;
@@ -30,18 +30,24 @@ public sealed partial class WidgetWindow : Window
     private (bool Transparent, bool AccentOnly, string Accent)? _appearance;
     private bool _contentSizeInitialized;
     private bool _allowClose;
+    private bool _showRequested;
 
     internal event Action? CloseRequested;
     internal event Action? PositionChanged;
     internal event Action? MoveFinished;
     internal bool IsMoving { get; private set; }
 
-    internal WidgetWindow(IEnumerable<IDisplayRow> sources, UiStallMonitor uiDiagnostics)
+    internal WidgetWindow(IEnumerable<IDisplayRow> sources, UiStallMonitor uiDiagnostics, bool resources = false)
     {
+        _resources = resources;
         _uiDiagnostics = uiDiagnostics;
         ViewModel = new WidgetViewModel(sources);
         InitializeComponent();
         Root.DataContext = ViewModel;
+        HorizontalItems.ItemTemplateSelector = new HorizontalTemplateSelector(
+            (DataTemplate)WidgetContent.Resources["ReadingTemplate"],
+            (DataTemplate)WidgetContent.Resources["NetworkTemplate"]);
+        if (resources) Title = Loc.T("ui.resources");
 
         _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         var id = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(_hwnd);
@@ -95,9 +101,17 @@ public sealed partial class WidgetWindow : Window
                 : new SolidColorBrush(Windows.UI.Color.FromArgb(242, 31, 31, 31));
         }
 
-        if (_style == settings.WidgetStyle) return;
-        _style = settings.WidgetStyle;
-        ViewModel.SetLayout(_style);
+        ViewModel.SetOrder(_resources ? settings.ResourceOrder : settings.TemperatureOrder);
+        var style = _resources ? settings.ResourcesStyle : settings.WidgetStyle;
+        if (_style == style) return;
+        _style = style;
+        ViewModel.SetLayout(style);
+        HorizontalItems.ItemsSource = ViewModel.IsHorizontal ? ViewModel.Rows : null;
+        if (_resources)
+        {
+            var template = ViewModel.Layout == WidgetLayout.Full ? "ResourceTemplate" : "ReadingTemplate";
+            VerticalItems.ItemTemplate = (DataTemplate)WidgetContent.Resources[template];
+        }
         WidgetContent.Padding = ViewModel.IsHorizontal
             ? new Thickness(10, 4, 10, 4)
             : new Thickness(12, 8, 12, 8);
@@ -107,6 +121,8 @@ public sealed partial class WidgetWindow : Window
     internal void ShowWidget()
     {
         using var scope = _uiDiagnostics.Measure("Widget.Show");
+        _showRequested = true;
+        if (ViewModel.Rows.Count == 0) return;
         _appWindow.Show(activateWindow: false);
         UpdateDragRegion();
         ResizeToContent();
@@ -114,6 +130,7 @@ public sealed partial class WidgetWindow : Window
 
     internal void HideWidget()
     {
+        _showRequested = false;
         SavePosition();
         _appWindow.Hide();
         ShowWindow(_hwnd, 0); // SW_HIDE: AppWindow.Hide не всегда скрывает отменённое WM_CLOSE.
@@ -147,10 +164,20 @@ public sealed partial class WidgetWindow : Window
 
     private void OnRowPropertyChanged(object? sender, PropertyChangedEventArgs args)
     {
-        // Полный вид имеет фиксированную геометрию и не требует Measure при каждом показании.
-        if (ViewModel.Layout != WidgetLayout.Full
-            && (args.PropertyName is nameof(WidgetRowViewModel.CompactValueText)
-                or nameof(WidgetRowViewModel.ShortName))) RequestResize();
+        if (ViewModel.Layout == WidgetLayout.Full) return;
+        if (args.PropertyName == nameof(WidgetRowViewModel.ShortName)
+            || (!_resources && ViewModel.Layout == WidgetLayout.CompactVertical
+                && args.PropertyName == nameof(WidgetRowViewModel.CompactValueText)))
+            RequestResize();
+    }
+
+    private sealed class HorizontalTemplateSelector(DataTemplate numbers, DataTemplate graph) : DataTemplateSelector
+    {
+        protected override DataTemplate SelectTemplateCore(object item) =>
+            item is WidgetRowViewModel { ShowGraph: true } ? graph : numbers;
+
+        protected override DataTemplate SelectTemplateCore(object item, DependencyObject container) =>
+            SelectTemplateCore(item);
     }
 
     private void RequestResize()
@@ -192,9 +219,18 @@ public sealed partial class WidgetWindow : Window
     {
         if (_settings is null) return;
         var position = _appWindow.Position;
-        if (_settings.WidgetLeft == position.X && _settings.WidgetTop == position.Y) return;
-        _settings.WidgetLeft = position.X;
-        _settings.WidgetTop = position.Y;
+        if (_resources)
+        {
+            if (_settings.ResourcesLeft == position.X && _settings.ResourcesTop == position.Y) return;
+            _settings.ResourcesLeft = position.X;
+            _settings.ResourcesTop = position.Y;
+        }
+        else
+        {
+            if (_settings.WidgetLeft == position.X && _settings.WidgetTop == position.Y) return;
+            _settings.WidgetLeft = position.X;
+            _settings.WidgetTop = position.Y;
+        }
         PositionChanged?.Invoke();
     }
 
@@ -209,6 +245,12 @@ public sealed partial class WidgetWindow : Window
     {
         _resizeTimer.Stop();
         if (_allowClose || IsMoving) return;
+        if (ViewModel.Rows.Count == 0)
+        {
+            if (_appWindow.IsVisible) _appWindow.Hide();
+            return;
+        }
+        if (_showRequested && !_appWindow.IsVisible) _appWindow.Show(activateWindow: false);
         using var scope = _uiDiagnostics.Measure("Widget.ResizeToContent");
         var scale = Root.XamlRoot?.RasterizationScale ?? 1.0;
         int width;
@@ -218,7 +260,7 @@ public sealed partial class WidgetWindow : Window
             // AppWindow.Resize принимает физические пиксели: иначе при масштабе
             // Windows 125–150 % правая колонка значений обрезается.
             width = (int)Math.Ceiling(FullWidth * scale);
-            height = (int)Math.Ceiling((16 + Math.Max(1, ViewModel.Rows.Count) * FullRowHeight) * scale);
+            height = (int)Math.Ceiling((16 + Math.Max(36, ViewModel.Rows.Sum(row => row.RowHeight))) * scale);
         }
         else
         {
@@ -262,9 +304,11 @@ public sealed partial class WidgetWindow : Window
         var width = (int)Math.Ceiling(FullWidth * scale);
         var height = (int)Math.Ceiling(240 * scale);
         _appWindow.Resize(new SizeInt32(width, height));
-        if (settings.WidgetLeft != -1 && settings.WidgetTop != -1)
+        var left = _resources ? settings.ResourcesLeft : settings.WidgetLeft;
+        var top = _resources ? settings.ResourcesTop : settings.WidgetTop;
+        if (left != -1 && top != -1)
         {
-            _appWindow.Move(new PointInt32(settings.WidgetLeft, settings.WidgetTop));
+            _appWindow.Move(new PointInt32(left, top));
             return;
         }
 
@@ -272,7 +316,7 @@ public sealed partial class WidgetWindow : Window
         if (area is null) return;
         var work = area.WorkArea;
         _appWindow.Move(new PointInt32(
-            work.X + work.Width - width - 24,
+            work.X + work.Width - width - 24 - (_resources ? width + 12 : 0),
             work.Y + work.Height - height - 24));
     }
 

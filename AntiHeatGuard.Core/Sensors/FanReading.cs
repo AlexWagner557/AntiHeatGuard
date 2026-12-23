@@ -11,7 +11,16 @@ public sealed class FanReading : ObservableObject, IDisplayRow
     private bool _enabled = true;
 
     public required string Id { get; init; }
-    public required string DisplayName { get; init; }
+    private string _displayName = "";
+    public required string DisplayName { get => _displayName; init => _displayName = value; }
+    internal int? Number { get; init; }
+
+    internal void Localize(Strings strings)
+    {
+        if (Number is { } number)
+            SetProperty(ref _displayName, strings.T("fan.name", number), nameof(DisplayName));
+    }
+
     public required string ShortName { get; init; }
 
     /// <summary>Доступно ли программное управление скоростью этого вентилятора.</summary>
@@ -65,7 +74,7 @@ public sealed class FanReading : ObservableObject, IDisplayRow
     float[] IDisplayRow.Thresholds => RpmThresholds;
     float? IDisplayRow.Value => Rpm;
 
-    string IDisplayRow.ValueText => (Rpm, Percent) switch
+    public string ValueText => (Rpm, Percent) switch
     {
         ({ } rpm, { } percent) => $"{rpm:F0} RPM · {percent:F0}%",
         _ => RpmText

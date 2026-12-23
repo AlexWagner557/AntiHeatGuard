@@ -54,7 +54,7 @@ internal sealed class UpdateService : IUpdateService
     private static HttpClient CreateClient()
     {
         var client = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
-        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("AntiHeatGuard", "3.1"));
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("AntiHeatGuard", typeof(UpdateService).Assembly.GetName().Version!.ToString(3)));
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         return client;
     }

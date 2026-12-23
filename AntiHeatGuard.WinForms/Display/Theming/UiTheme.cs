@@ -270,7 +270,10 @@ internal static class UiTheme
             }
         }
 
-        strip.ItemAdded += (_, args) => Pad(args.Item);
+        strip.ItemAdded += (_, args) =>
+        {
+            if (args.Item is { } item) Pad(item);
+        };
         // Подменю часто наполняют до привязки к родителю — обрабатываем и их.
         foreach (ToolStripItem item in strip.Items)
             Pad(item);

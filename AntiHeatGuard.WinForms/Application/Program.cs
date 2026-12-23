@@ -16,8 +16,8 @@ internal static class Program
         if (DiagnosticCommands.TrySaveSettingsScreenshot(args)) return;
         if (DiagnosticCommands.TrySaveMenuScreenshot(args)) return;
 
-        using var mutex = new Mutex(true, @"Global\SysTempControl.SingleInstance", out var isFirst);
-        if (!isFirst) return;
+        using var instance = SingleInstance.TryAcquire();
+        if (instance is null) return;
 
         try
         {

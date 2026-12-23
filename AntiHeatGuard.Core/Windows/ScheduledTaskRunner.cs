@@ -42,10 +42,6 @@ internal static class ScheduledTaskRunner
         }
     }
 
-    internal static async Task<ProcessResult> QueryFolderAsync(CancellationToken cancellationToken = default) =>
-        await RunAsync(["/query", "/tn", @"\AntiHeatGuard", "/fo", "CSV", "/nh"], cancellationToken)
-            .ConfigureAwait(false);
-
     internal static async Task WaitForIdleAsync()
     {
         await CommandGate.WaitAsync().ConfigureAwait(false);

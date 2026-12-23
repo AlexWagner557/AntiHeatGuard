@@ -7,6 +7,7 @@ namespace SysTempControl;
 public sealed class WidgetViewModel : ObservableObject, IDisposable
 {
     private IDisplayRow[] _sources;
+    private List<string> _order = [];
     private readonly Dictionary<IDisplayRow, WidgetRowViewModel> _rowsBySource;
     private WidgetLayout _layout = WidgetLayout.Full;
     private bool _disposed;
@@ -37,6 +38,12 @@ public sealed class WidgetViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(IsHorizontal));
             OnPropertyChanged(nameof(IsVertical));
         }
+    }
+
+    internal void SetOrder(List<string> order)
+    {
+        _order = order;
+        RefreshStructure();
     }
 
     public void SetLayout(string? style)
@@ -70,7 +77,7 @@ public sealed class WidgetViewModel : ObservableObject, IDisposable
     private void RefreshStructure()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var enabled = _sources.Where(source => source.Enabled).ToArray();
+        var enabled = WidgetItems.Sorted(_sources, _order).Where(source => source.Enabled).ToArray();
         var changed = Rows.Count != enabled.Length
             || !Rows.Select(row => row.Source).SequenceEqual(enabled, ReferenceEqualityComparer.Instance);
 

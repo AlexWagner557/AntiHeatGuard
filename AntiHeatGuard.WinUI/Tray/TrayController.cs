@@ -1,11 +1,10 @@
-using H.NotifyIcon;
 using Microsoft.UI.Xaml.Controls;
 using SysTempControl;
 using System.Windows.Input;
 
 namespace AntiHeatGuard.WinUI;
 
-/// <summary>Трей и быстрые настройки, повторяющие прежнюю WinForms-версию.</summary>
+/// <summary>Меню трея, профили охлаждения и быстрые настройки питания.</summary>
 internal sealed class TrayController : IDisposable
 {
     private readonly MenuFlyout _menu;
@@ -13,8 +12,8 @@ internal sealed class TrayController : IDisposable
     private readonly TrayMenuCommands _commands;
     private readonly Strings _strings;
     private readonly UiStallMonitor _uiDiagnostics;
-    private readonly List<ToggleMenuFlyoutItem> _sensorItems = [];
-    private readonly List<ToggleMenuFlyoutItem> _fanItems = [];
+    internal TrayWidgetMenu Temperature { get; }
+    internal TrayWidgetMenu Resources { get; }
     private readonly List<(string Name, ToggleMenuFlyoutItem Item)> _modeItems = [];
     private readonly List<(string Mode, ToggleMenuFlyoutItem Item)> _awakeItems = [];
     private MenuFlyoutSubItem? _modeParent;
@@ -29,6 +28,11 @@ internal sealed class TrayController : IDisposable
         _uiDiagnostics = uiDiagnostics;
         NativeMenuTheme.ApplySystem();
         _menu = new MenuFlyout();
+        Resources = new TrayWidgetMenu(strings, "ui.resources", commands.ToggleResources, commands.SelectItem);
+        Temperature = new TrayWidgetMenu(strings, "menu.temperature", commands.ToggleTemperature, commands.SelectItem);
+        _menu.Items.Add(Resources.Menu);
+        _menu.Items.Add(Temperature.Menu);
+        _menu.Items.Add(new MenuFlyoutSeparator());
         _icons = new TrayIconCollection(_menu, uiDiagnostics);
     }
 
@@ -38,29 +42,19 @@ internal sealed class TrayController : IDisposable
         using var scope = _uiDiagnostics.Measure("Tray.Update");
         if (!_built)
         {
-            BuildMenu(readings, fans, settings, appliedMode);
+            BuildMenu(settings, appliedMode);
             _built = true;
         }
 
-        UpdateSensorItems(readings);
-        UpdateFanItems(fans);
+        Resources.SetEnabled(settings.ResourcesEnabled);
+        Temperature.SetEnabled(settings.Mode != "Tray");
         UpdateModeItems(appliedMode);
         UpdatePowerItems(settings.Power);
         _icons.Update(readings, fans, settings.Mode);
     }
 
-    private void BuildMenu(IReadOnlyList<SensorReading> readings, IReadOnlyList<FanReading> fans,
-        AppSettings settings, string appliedMode)
+    private void BuildMenu(AppSettings settings, string appliedMode)
     {
-        foreach (var reading in readings)
-        {
-            var item = Toggle(reading.DisplayName, reading.Enabled,
-                () => _commands.SelectSensor(reading, !reading.Enabled));
-            _sensorItems.Add(item);
-            _menu.Items.Add(item);
-        }
-
-        AddFans(fans);
         AddFanModes(settings, appliedMode);
         AddPowerQuick(settings.Power);
 
@@ -75,22 +69,6 @@ internal sealed class TrayController : IDisposable
             Text = _strings.T("menu.exit"),
             Command = new SimpleCommand(_commands.Exit)
         });
-    }
-
-    private void AddFans(IReadOnlyList<FanReading> fans)
-    {
-        if (fans.Count == 0) return;
-        _menu.Items.Add(new MenuFlyoutSeparator());
-        var parent = new MenuFlyoutSubItem { Text = _strings.T("menu.fans") };
-        foreach (var fan in fans)
-        {
-            var item = Toggle(fan.DisplayName, fan.Enabled,
-                () => _commands.SelectFan(fan, !fan.Enabled));
-            _fanItems.Add(item);
-            parent.Items.Add(item);
-        }
-
-        _menu.Items.Add(parent);
     }
 
     private void AddFanModes(AppSettings settings, string appliedMode)
@@ -156,30 +134,6 @@ internal sealed class TrayController : IDisposable
         _menu.Items.Add(keepAwake);
     }
 
-    private void UpdateSensorItems(IReadOnlyList<SensorReading> readings)
-    {
-        var labels = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (var i = 0; i < readings.Count && i < _sensorItems.Count; i++)
-        {
-            var reading = readings[i];
-            var occurrence = labels.GetValueOrDefault(reading.DisplayName) + 1;
-            labels[reading.DisplayName] = occurrence;
-            var label = occurrence == 1 ? reading.DisplayName : $"{reading.DisplayName} ({occurrence})";
-            if (reading.Temperature is not null)
-                label = $"{label} — {reading.TemperatureText}";
-            if (_sensorItems[i].Text != label) _sensorItems[i].Text = label;
-            if (_sensorItems[i].IsChecked != reading.Enabled)
-                _sensorItems[i].IsChecked = reading.Enabled;
-        }
-    }
-
-    private void UpdateFanItems(IReadOnlyList<FanReading> fans)
-    {
-        for (var i = 0; i < fans.Count && i < _fanItems.Count; i++)
-            if (_fanItems[i].IsChecked != fans[i].Enabled)
-                _fanItems[i].IsChecked = fans[i].Enabled;
-    }
-
     private void UpdateModeItems(string appliedMode)
     {
         if (_modeParent is not null)
@@ -217,14 +171,19 @@ internal sealed class TrayController : IDisposable
         ? _strings.T("power.shutdownAt", at.ToString("HH:mm"))
         : _strings.T("power.shutdown");
 
-    private static ToggleMenuFlyoutItem Toggle(string label, bool isChecked, Action select) => new()
+    internal static ToggleMenuFlyoutItem Toggle(string label, bool isChecked, Action select) => new()
     {
         Text = label,
         IsChecked = isChecked,
         Command = new SimpleCommand(select)
     };
 
-    public void Dispose() => _icons.Dispose();
+    public void Dispose()
+    {
+        _icons.Dispose();
+        Resources.Dispose();
+        Temperature.Dispose();
+    }
 
     private sealed class SimpleCommand(Action action) : ICommand
     {
@@ -235,8 +194,9 @@ internal sealed class TrayController : IDisposable
 }
 
 internal sealed record TrayMenuCommands(
-    Action<SensorReading, bool> SelectSensor,
-    Action<FanReading, bool> SelectFan,
+    Action ToggleResources,
+    Action ToggleTemperature,
+    Action<IDisplayRow, bool> SelectItem,
     Action<string> SelectFanMode,
     Action<int> SetShutdownTimer,
     Action<string> SetKeepAwake,

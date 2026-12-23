@@ -10,10 +10,12 @@ internal sealed class WidgetLifecycleController
     private readonly UiStallMonitor _uiDiagnostics;
     private IDisplayRow[] _sources;
     private WidgetWindow? _widget;
+    private readonly bool _resources;
 
     internal WidgetLifecycleController(AppSettings settings,
-        IEnumerable<IDisplayRow> sources, ISettingsStore store, UiStallMonitor uiDiagnostics)
+        IEnumerable<IDisplayRow> sources, ISettingsStore store, UiStallMonitor uiDiagnostics, bool resources = false)
     {
+        _resources = resources;
         _settings = settings;
         _sources = sources.ToArray();
         _store = store;
@@ -22,6 +24,7 @@ internal sealed class WidgetLifecycleController
 
     internal bool IsMoving => _widget?.IsMoving == true;
     internal event Action? MoveFinished;
+    internal event Action? CloseRequested;
 
     internal void SetMode(string mode)
     {
@@ -45,10 +48,10 @@ internal sealed class WidgetLifecycleController
     {
         if (_widget is null)
         {
-            _widget = new WidgetWindow(_sources, _uiDiagnostics);
+            _widget = new WidgetWindow(_sources, _uiDiagnostics, _resources);
             _widget.PositionChanged += SavePosition;
             _widget.MoveFinished += () => MoveFinished?.Invoke();
-            _widget.CloseRequested += () => _widget?.HideWidget();
+            _widget.CloseRequested += () => CloseRequested?.Invoke();
             _widget.Closed += (_, _) => _widget = null;
             _widget.ApplySettings(_settings);
         }

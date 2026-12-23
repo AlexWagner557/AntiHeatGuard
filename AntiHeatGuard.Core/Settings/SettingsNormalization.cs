@@ -6,14 +6,22 @@ namespace SysTempControl;
 /// </summary>
 internal static class SettingsNormalization
 {
+    private static List<string> CleanIds(List<string>? ids) =>
+        (ids ?? []).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToList();
+
     internal static void Apply(AppSettings settings)
     {
         settings.Mode ??= "Tray";
         settings.WidgetStyle ??= "Full";
+        if (settings.ResourcesStyle is not ("CompactH" or "CompactV" or "CompactHorizontal" or "CompactVertical"))
+            settings.ResourcesStyle = "Full";
         settings.Language ??= Strings.DefaultCode;
         settings.UiAccent ??= "";
         settings.DisabledSensorIds ??= [];
         settings.DisabledFanIds ??= [];
+        settings.TemperatureOrder = CleanIds(settings.TemperatureOrder);
+        settings.ResourceOrder = CleanIds(settings.ResourceOrder);
+        settings.DisabledResourceIds = CleanIds(settings.DisabledResourceIds);
         settings.FanRules ??= [];
         if (settings.Profiles is null || settings.Profiles.Count == 0)
             settings.Profiles = ProfileLibrary.Defaults();

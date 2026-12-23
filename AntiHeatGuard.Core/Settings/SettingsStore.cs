@@ -20,7 +20,7 @@ internal sealed class SettingsStore(string path) : ISettingsStore
     private readonly object _gate = new();
     private string? _pending;
     private bool _writing;
-    private Task _writer = Task.CompletedTask;
+    private Task<bool> _writer = Task.FromResult(true);
 
     public async Task<AppSettings> LoadAsync()
     {
@@ -61,14 +61,16 @@ internal sealed class SettingsStore(string path) : ISettingsStore
         }
     }
 
-    public Task FlushAsync()
+    public async Task FlushAsync()
     {
-        lock (_gate)
-            return _writer;
+        Task<bool> writer;
+        lock (_gate) writer = _writer;
+        if (!await writer.ConfigureAwait(false)) throw new IOException($"Could not save settings: {path}");
     }
 
-    private async Task WritePendingAsync()
+    private async Task<bool> WritePendingAsync()
     {
+        bool saved = true;
         while (true)
         {
             string json;
@@ -77,13 +79,13 @@ internal sealed class SettingsStore(string path) : ISettingsStore
                 if (_pending is null)
                 {
                     _writing = false;
-                    return;
+                    return saved;
                 }
 
                 json = _pending;
                 _pending = null;
             }
-            await WriteAsync(json).ConfigureAwait(false);
+            saved = await WriteAsync(json).ConfigureAwait(false);
         }
     }
 

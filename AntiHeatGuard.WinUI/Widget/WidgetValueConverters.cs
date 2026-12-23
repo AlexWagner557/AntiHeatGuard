@@ -14,6 +14,15 @@ internal sealed class BoolToVisibilityConverter : IValueConverter
         value is Visibility.Visible;
 }
 
+internal sealed class CompactAlignmentConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, string language) =>
+        value is ResourceReading ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+
+    public object ConvertBack(object value, Type targetType, object parameter, string language) =>
+        throw new NotSupportedException();
+}
+
 internal sealed class DisplayColorBrushConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, string language)

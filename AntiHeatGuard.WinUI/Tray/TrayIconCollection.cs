@@ -23,7 +23,9 @@ internal sealed class TrayIconCollection(MenuFlyout menu, UiStallMonitor uiDiagn
     internal void Update(IReadOnlyList<SensorReading> readings, IReadOnlyList<FanReading> fans, string mode)
     {
         using var scope = uiDiagnostics.Measure("TrayIcons.Update");
-        if (mode == "Widget" || (readings.Count == 0 && fans.Count == 0))
+        var wanted = mode == "Widget" ? [] :
+            readings.Cast<IDisplayRow>().Concat(fans).Where(row => row.Enabled).ToArray();
+        if (wanted.Length == 0)
         {
             if (_rowIcons.Count > 0) ClearRowIcons();
             EnsureFallbackIcon(readings, fans);
@@ -31,11 +33,7 @@ internal sealed class TrayIconCollection(MenuFlyout menu, UiStallMonitor uiDiagn
         }
 
         RemoveFallbackIcon();
-        var rows = readings.Cast<IDisplayRow>().Concat(fans);
-        var wanted = rows.Where(row => row.Enabled).ToArray();
-        if (wanted.Length == 0) wanted = [rows.First()];
-
-        var wantedByKey = wanted.ToDictionary(RowKey, row => row, StringComparer.Ordinal);
+        var wantedByKey = wanted.ToDictionary(WidgetItems.Key, row => row, StringComparer.Ordinal);
         foreach (var key in _rowIcons.Keys.Where(key => !wantedByKey.ContainsKey(key)).ToArray())
         {
             _rowIcons[key].Dispose();
@@ -133,13 +131,6 @@ internal sealed class TrayIconCollection(MenuFlyout menu, UiStallMonitor uiDiagn
         ClearRowIcons();
         RemoveFallbackIcon();
     }
-
-    private static string RowKey(IDisplayRow row) => row switch
-    {
-        SensorReading sensor => $"sensor:{sensor.Id}",
-        FanReading fan => $"fan:{fan.Id}",
-        _ => $"row:{row.DisplayName}"
-    };
 
     private static Guid StableId(string key) =>
         new(MD5.HashData(Encoding.UTF8.GetBytes($"AntiHeatGuard.WinUI.{key}")).AsSpan(0, 16));

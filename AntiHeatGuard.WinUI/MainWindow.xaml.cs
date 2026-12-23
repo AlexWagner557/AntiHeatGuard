@@ -17,6 +17,8 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) => View.OnWindowClosed();
     }
 
+    internal void ReloadWidgetSettings() => View.ReloadWidgetSettings();
+
     internal void RefreshFanModes() => View.RefreshFanModes();
 
     internal void OnLanguageChanged()

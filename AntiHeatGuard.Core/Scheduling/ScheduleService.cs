@@ -29,17 +29,16 @@ internal sealed class ScheduleService(Action<string> log) : IScheduleService
 
             var desired = settings.Programs.ToDictionary(program => ScheduleIdentity.ProgramTask(program.Id),
                 StringComparer.OrdinalIgnoreCase);
-            var stale = settings.ManagedProgramTasks.Where(name => !desired.ContainsKey(name)).ToArray();
-            foreach (var name in stale)
-                await Delete(name, errors, cancellationToken).ConfigureAwait(false);
-
             var managed = new List<string>();
+            foreach (var name in settings.ManagedProgramTasks.Where(ScheduleIdentity.IsManagedProgramTask))
+                if (!desired.ContainsKey(name) && !await Delete(name, errors, cancellationToken).ConfigureAwait(false))
+                    managed.Add(name);
             foreach (var program in settings.Programs)
             {
                 var name = ScheduleIdentity.ProgramTask(program.Id);
                 if (!program.Enabled)
                 {
-                    await Delete(name, errors, cancellationToken).ConfigureAwait(false);
+                    if (!await Delete(name, errors, cancellationToken).ConfigureAwait(false)) managed.Add(name);
                     continue;
                 }
                 if (string.IsNullOrWhiteSpace(program.Path))
@@ -76,23 +75,11 @@ internal sealed class ScheduleService(Action<string> log) : IScheduleService
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var errors = new List<string>();
-            var query = await ScheduledTaskRunner.QueryFolderAsync(cancellationToken).ConfigureAwait(false);
-            var names = query.ExitCode == 0 ? ScheduleIdentity.ParseTaskNames(query.Output) : [];
-            if (query.ExitCode != 0 && !IsMissing(query.Output)) errors.Add(query.Output);
-
-            foreach (var name in names.Concat(settings.ManagedProgramTasks)
-                         .Append(ScheduleIdentity.ShutdownTask).Append(Autostart.TaskName)
-                         .Distinct(StringComparer.OrdinalIgnoreCase))
-                await Delete(name, errors, cancellationToken).ConfigureAwait(false);
-
-            var autostartError = await Autostart.SetAsync(false, cancellationToken).ConfigureAwait(false);
-            if (autostartError is not null) errors.Add(autostartError);
-            settings.DailyShutdownEnabled = false;
-            foreach (var program in settings.Programs) program.Enabled = false;
-            settings.ManagedProgramTasks = [];
-            log("Все задания AHG удалены из Планировщика Windows");
-            return errors.Count == 0 ? null : string.Join(Environment.NewLine, errors);
+            settings.DisableAll();
+            var error = await ScheduledTaskCleanup.DeleteAsync(settings, ScheduledTaskRunner.RunAsync,
+                cancellationToken).ConfigureAwait(false);
+            if (error is null) log("Удаление заданий AHG подтверждено Планировщиком Windows");
+            return error;
         }
         finally
         {
@@ -118,12 +105,14 @@ internal sealed class ScheduleService(Action<string> log) : IScheduleService
         else log($"Ежедневное выключение: предупреждение в {time} по местному времени, через 60 с выключение. Пропущенный запуск отменяется.");
     }
 
-    private static async Task Delete(string name, List<string> errors, CancellationToken cancellationToken)
+    private static async Task<bool> Delete(string name, List<string> errors, CancellationToken cancellationToken)
     {
         var result = await ScheduledTaskRunner.RunAsync(
             ["/delete", "/tn", name, "/f"], cancellationToken).ConfigureAwait(false);
         // Отсутствие задачи — уже требуемое состояние, а не ошибка синхронизации.
-        if (result.ExitCode != 0 && !IsMissing(result.Output)) errors.Add($"{name}: {result.Output}");
+        if (result.ExitCode == 0 || IsMissing(result.Output)) return true;
+        errors.Add($"{name}: {result.Output}");
+        return false;
     }
 
     internal static bool IsMissing(string output) =>

@@ -44,22 +44,42 @@ public sealed class PresentationTests
         Assert.Equal(prefix, TrayPresentation.LimitTooltip(prefix + "🐈"));
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void CompactWidgetGrowsWhenTemperatureTextGrows(bool horizontal)
+    [Fact]
+    public void VerticalWidgetGrowsWhenTemperatureTextGrows()
     {
         var reading = SettingsTests.Reading("Temperature");
-        var initial = CompactWidgetLayout.Measure([CompactWidgetLayout.TextRow.From(reading)],
-            horizontal, Measure);
+        var initial = CompactWidgetLayout.Measure([CompactWidgetLayout.TextRow.From(reading, false)],
+            false, Measure);
         reading.Temperature = 100;
         Assert.False(initial.Matches([reading]));
-        var expanded = CompactWidgetLayout.Measure([CompactWidgetLayout.TextRow.From(reading)],
-            horizontal, Measure);
+        var expanded = CompactWidgetLayout.Measure([CompactWidgetLayout.TextRow.From(reading, false)],
+            false, Measure);
 
         Assert.True(expanded.Matches([reading]));
         Assert.True(expanded.Size.Width > initial.Size.Width);
         Assert.Equal(initial.Size.Height, expanded.Size.Height);
+    }
+
+    [Fact]
+    public void HorizontalWidgetKeepsTheSameSlotsWhenReadingsChange()
+    {
+        var fan = new FanReading { Id = "fan", DisplayName = "Fan", ShortName = "Fan1" };
+        var cpu = SettingsTests.Reading("cpu");
+        IDisplayRow[] rows = [fan, cpu];
+        CompactWidgetLayout Layout() => CompactWidgetLayout.Measure(
+            rows.Select(row => CompactWidgetLayout.TextRow.From(row, true)).ToArray(), true, Measure);
+        var initial = Layout();
+        foreach (var rpm in new float?[] { 0, 999, 1111, 1888, 6234, 10000, null })
+        {
+            fan.Rpm = rpm;
+            cpu.Temperature = rpm is null ? null : rpm >= 1888 ? 100.1f : 9.9f;
+            Assert.True(initial.Matches(rows));
+            var updated = Layout();
+            Assert.Equal(initial.Size, updated.Size);
+            Assert.Equal(initial.Entries[0].After, updated.Entries[0].After);
+            Assert.Equal(initial.Entries[1].Name, updated.Entries[1].Name);
+        }
+        Assert.False(initial.Matches([cpu, fan]));
     }
 
     [Fact]

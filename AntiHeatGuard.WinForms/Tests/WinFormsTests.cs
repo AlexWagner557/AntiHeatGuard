@@ -57,7 +57,7 @@ public sealed class WinFormsTests
     [Theory]
     [InlineData("CompactH")]
     [InlineData("CompactV")]
-    public Task HiddenWidgetResizesOnChangedData(string style) =>
+    public Task HiddenWidgetUsesTheExpectedWidthForItsLayout(string style) =>
         RunStaAsync(() =>
         {
             var reading = SettingsTests.Reading("Temperature");
@@ -68,9 +68,11 @@ public sealed class WinFormsTests
             var original = widget.ClientSize;
             reading.Temperature = 100;
             widget.RefreshData();
-            var expanded = widget.ClientSize;
-            Assert.True(expanded.Width > original.Width);
-            Assert.Equal(original.Height, expanded.Height);
+            if (style == "CompactH")
+                Assert.Equal(original, widget.ClientSize);
+            else
+                Assert.True(widget.ClientSize.Width > original.Width);
+            Assert.Equal(original.Height, widget.ClientSize.Height);
 
             var region = widget.Region;
             widget.RefreshData();

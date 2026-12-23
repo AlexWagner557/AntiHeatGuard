@@ -46,7 +46,7 @@ public sealed class SensorReading : ObservableObject, IDisplayRow
     public string TemperatureText => Temperature is { } value ? $"{value:F1} °C" : "—";
 
     float? IDisplayRow.Value => Temperature;
-    string IDisplayRow.ValueText => TemperatureText;
+    public string ValueText => TemperatureText;
     string IDisplayRow.CompactValueText => Temperature is { } value ? $"{value:F1} C" : "—";
     string IDisplayRow.IconLabel => Temperature is { } value && float.IsFinite(value)
         ? ((int)MathF.Round(value)).ToString()

@@ -14,8 +14,17 @@ internal static class ScheduleIdentity
         return $@"{Folder}\AHG-Program-{hash}";
     }
 
-    internal static bool IsManagedProgramTask(string? name) =>
-        name is not null && name.StartsWith(Folder + @"\AHG-Program-", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsManagedProgramTask(string? name)
+    {
+        const string prefix = Folder + @"\AHG-Program-";
+        return name is not null && name.Length == prefix.Length + 16
+            && name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            && name.AsSpan(prefix.Length).IndexOfAnyExcept("0123456789ABCDEFabcdef") < 0;
+    }
+
+    private static bool IsOwned(string name) =>
+        IsManagedProgramTask(name) || name.Equals(ShutdownTask, StringComparison.OrdinalIgnoreCase)
+        || Autostart.TaskNames.Contains(name, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Первое поле CSV не зависит от языка Планировщика заданий.</summary>
     internal static IReadOnlyList<string> ParseTaskNames(string csv)
@@ -28,8 +37,8 @@ internal static class ScheduleIdentity
             var end = line.IndexOf('"', 1);
             if (end < 0) continue;
             var name = line[1..end].Replace("\"\"", "\"");
-            if (name.StartsWith(@"\" + Folder + @"\", StringComparison.OrdinalIgnoreCase))
-                names.Add(name.TrimStart('\\'));
+            name = name.TrimStart('\\');
+            if (IsOwned(name)) names.Add(name);
         }
         return names.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }

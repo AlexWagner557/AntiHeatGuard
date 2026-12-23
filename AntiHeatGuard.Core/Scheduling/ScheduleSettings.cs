@@ -9,6 +9,12 @@ public sealed class ScheduleSettings
 
     /// <summary>Имена ранее созданных задач: позволяет удалить задания, убранные из списка.</summary>
     public List<string> ManagedProgramTasks { get; set; } = [];
+
+    internal void DisableAll()
+    {
+        DailyShutdownEnabled = false;
+        foreach (var program in Programs) program.Enabled = false;
+    }
 }
 
 public sealed class ScheduledProgram
