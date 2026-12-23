@@ -11,6 +11,14 @@ public sealed class StringsTests
             BuiltInStrings.English.Keys.OrderBy(key => key, StringComparer.Ordinal));
     }
 
+    [Theory]
+    [InlineData("ru", "помощь в разработке и тестировании")]
+    [InlineData("en", "development and testing assistance")]
+    public void AboutCreditsIncludeCodexInBothLanguages(string code, string role)
+    {
+        Assert.Equal($"Codex (OpenAI) — {role}", Strings.Load(code).T("ui.codex"));
+    }
+
     [Fact]
     public void EnglishBuiltinContainsNoRussianText()
     {

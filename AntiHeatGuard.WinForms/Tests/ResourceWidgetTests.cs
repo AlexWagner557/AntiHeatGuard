@@ -15,7 +15,7 @@ public sealed class ResourceWidgetTests
         Assert.True(settings.ResourcesEnabled);
         Assert.Equal(("CompactH", -400, 32), (settings.ResourcesStyle, settings.ResourcesLeft, settings.ResourcesTop));
         Assert.Equal(("Full", 12), (settings.WidgetStyle, settings.WidgetLeft));
-        Assert.Equal("3.2.0", typeof(AppSettings).Assembly.GetCustomAttributesData()
+        Assert.Equal("3.2.1", typeof(AppSettings).Assembly.GetCustomAttributesData()
             .Single(a => a.AttributeType == typeof(System.Reflection.AssemblyInformationalVersionAttribute))
             .ConstructorArguments[0].Value?.ToString()?.Split('+')[0]);
     }

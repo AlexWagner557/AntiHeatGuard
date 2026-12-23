@@ -84,7 +84,13 @@
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8A9;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem local:Loc.Content="ui.cooling" Tag="Fans">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE72F;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.Icon>
+                        <PathIcon Data="M 10,7 C 6,4 7,0 11,0 C 15,0 15,4 12,7 Z
+                                        M 13,10 C 16,6 20,7 20,11 C 20,15 16,15 13,12 Z
+                                        M 10,13 C 14,16 13,20 9,20 C 5,20 5,16 8,13 Z
+                                        M 7,10 C 4,14 0,13 0,9 C 0,5 4,5 7,8 Z
+                                        M 8,10 A 2,2 0 1 1 12,10 A 2,2 0 1 1 8,10 Z" />
+                    </NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem local:Loc.Content="ui.appGroups" Tag="Profiles">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8B7;" /></NavigationViewItem.Icon>
@@ -562,6 +568,7 @@
                                 <TextBlock local:Loc.Text="ui.developers" FontWeight="SemiBold" />
                                 <TextBlock local:Loc.Text="ui.author" />
                                 <TextBlock local:Loc.Text="ui.kimi" TextWrapping="Wrap" />
+                                <TextBlock local:Loc.Text="ui.codex" TextWrapping="Wrap" />
                                 <HyperlinkButton local:Loc.Content="ui.contactDeveloper" NavigateUri="mailto:flynetkot@gmail.com"
                                                  Padding="0" HorizontalAlignment="Left" />
                             </StackPanel>

@@ -26,7 +26,7 @@ public sealed class AboutForm : Form
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(500, 280);
+        ClientSize = new Size(560, 330);
         BackColor = UiTheme.Back;
         ForeColor = UiTheme.Ink;
         Font = _bodyFont = new Font("Segoe UI", 10F);
@@ -61,7 +61,7 @@ public sealed class AboutForm : Form
 
         var versionLabel = new Label
         {
-            Text = strings.T("about.version", version),
+            Text = strings.T("about.version", version.Split('+')[0]),
             Font = _versionFont,
             ForeColor = UiTheme.Dim,
             AutoSize = true,
@@ -98,9 +98,9 @@ public sealed class AboutForm : Form
         emailLink.LinkClicked += (_, _) =>
             Process.Start(new ProcessStartInfo("mailto:flynetkot@gmail.com") { UseShellExecute = true });
 
-        var kimi = new Label
+        var contributors = new Label
         {
-            Text = strings.T("about.andKimi"),
+            Text = strings.T("ui.kimi") + Environment.NewLine + strings.T("ui.codex"),
             AutoSize = true,
             Margin = new Padding(0, 0, 0, 0)
         };
@@ -113,7 +113,7 @@ public sealed class AboutForm : Form
             Dock = DockStyle.Top,
             Padding = new Padding(0, 14, 0, 0)
         };
-        devsPanel.Controls.AddRange(new Control[] { devs, emailLink, kimi });
+        devsPanel.Controls.AddRange(new Control[] { devs, emailLink, contributors });
 
         var okButton = new Button
         {

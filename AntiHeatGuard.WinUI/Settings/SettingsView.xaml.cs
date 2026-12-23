@@ -100,7 +100,7 @@ public sealed partial class SettingsView : UserControl
     }
 
     private void UpdateVersion() =>
-        VersionText.Text = Loc.T("about.version", System.Diagnostics.FileVersionInfo.GetVersionInfo(GetType().Assembly.Location).ProductVersion?.Split('+')[0] ?? "3.2.0");
+        VersionText.Text = Loc.T("about.version", System.Diagnostics.FileVersionInfo.GetVersionInfo(GetType().Assembly.Location).ProductVersion?.Split('+')[0] ?? "3.2.1");
 
     private void LoadHardware() =>
         HardwarePage.DataContext = new HardwareViewModel(
@@ -439,7 +439,7 @@ public sealed partial class SettingsView : UserControl
         try
         {
             var release = await _app.CheckForUpdatesAsync();
-            var current = GetType().Assembly.GetName().Version ?? new Version(3, 2, 0);
+            var current = GetType().Assembly.GetName().Version ?? new Version(3, 2, 1);
             UpdateStatus.Text = UpdateService.IsNewer(release.Version, current)
                 ? Loc.T("updates.available", release.Version.ToString(3))
                 : Loc.T("updates.none", release.Tag);

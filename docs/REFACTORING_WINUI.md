@@ -1,4 +1,4 @@
-# Anti Heat Guard 3.2.0 / WinUI 3 — разработка и рефакторинг
+# Anti Heat Guard 3.2.1 / WinUI 3 — разработка и рефакторинг
 
 Рабочая ветка: `winui3`.
 
