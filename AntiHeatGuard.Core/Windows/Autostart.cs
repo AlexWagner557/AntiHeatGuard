@@ -43,6 +43,4 @@ internal static class Autostart
             .ConfigureAwait(false);
         return legacy.ExitCode == 0 || root.ExitCode == 0;
     }
-
-    internal static Task WaitForIdleAsync() => ScheduledTaskRunner.WaitForIdleAsync();
 }

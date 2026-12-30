@@ -1,14 +1,10 @@
 using System.Diagnostics;
-using System.Text.Json;
 
 namespace SysTempControl;
 
 /// <summary>Координирует Windows Forms, сервис датчиков и пользовательские команды.</summary>
 public sealed class TrayAppContext : ApplicationContext
 {
-    private const int PollIntervalMs = 2000;
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
-
     private readonly SettingsStore _store = SettingsStore.Default;
     private readonly DiagnosticLog _log = new(Path.Combine(AppContext.BaseDirectory, "AntiHeatGuard.log"));
     private readonly TrayIconController _tray = new();
@@ -18,22 +14,22 @@ public sealed class TrayAppContext : ApplicationContext
     private readonly ToolStripMenuItem _startupStatus;
 
     private AppSettings _settings = new();
-    private SensorService? _sensors;
-    private FanService? _fans;
-    private ICoolingModeCoordinator? _cooling;
+    private HardwareSession? _hardware;
+    private ICoolingModeCoordinator? Cooling => _hardware?.Cooling;
+    private SettingsCoordinator? _configuration;
+    private ReadingUpdateCoordinator? _updates;
+    private SettingsForm? _settingsForm;
     private GroupProfileMonitor? _monitor;
-    private IPowerService? _power;
     private int _profileQueued;
     private WidgetPresenter? _widget;
     private ContextMenuStrip _menu;
     private IReadOnlyList<IDisplayRow> _visible = Array.Empty<IDisplayRow>();
-    private IReadOnlyList<SensorReading> Readings => _sensors?.Readings ?? Array.Empty<SensorReading>();
-    private IReadOnlyList<FanReading> FanReadings => _fans?.Readings ?? Array.Empty<FanReading>();
+    private IReadOnlyList<SensorReading> Readings => _hardware?.Readings ?? Array.Empty<SensorReading>();
+    private IReadOnlyList<FanReading> FanReadings => _hardware?.FanReadings ?? Array.Empty<FanReading>();
     private Task _initialization = Task.CompletedTask;
     private Task? _shutdown;
     private DisplayMode _mode;
     private SynchronizationContext? _uiContext;
-    private int _renderQueued;
     private volatile bool _exitRequested;
     private bool _disposed;
 
@@ -80,49 +76,37 @@ public sealed class TrayAppContext : ApplicationContext
     {
         try
         {
-            _settings = await _store.LoadAsync();
+            (_settings, _strings) = await SettingsCoordinator.LoadAsync(_store, _log);
             if (_exitRequested) return;
 
-            Strings.EnsureDefaultFiles(_log.Write);
             UiTheme.Configure(_settings.UiTransparency, _settings.UiAccent);
-            _strings = Strings.Load(_settings.Language, _log.Write);
             _mode = TrayPresentation.ParseMode(_forceMode ?? _settings.Mode);
-            _log.SetEnabled(_settings.LoggingEnabled);
-            await OpenSensorsAsync();
-            await OpenFansAsync();
+            _configuration = new SettingsCoordinator(_settings, _store, _log.Write);
+            _hardware = new HardwareSession(_settings, _store, _log);
+            _hardware.Power.Expired += OnPowerExpired;
+            _hardware.Power.Failed += OnPowerFailed;
+            await _hardware.OpenAsync(_strings.T("fan.name"), _stopping.Token);
             if (_exitRequested) return;
-
-            _settings.ApplyTo(Readings);
-            _settings.ApplyToFans(FanReadings);
-            if (_fans is not null)
-            {
-                _cooling = new CoolingModeCoordinator(_settings, _sensors, _fans, _store, _log);
-                _cooling.Initialize();
-            }
             UpdateVisible();
             _widget = new WidgetPresenter(_settings, () => _visible, SaveSettings);
             ApplyMode();
-            Refresh(force: true);
+            Refresh();
             RebuildMenu();
-            if (_sensors is not null)
-            {
-                _sensors.TemperaturesChanged += OnReadingsChanged;
-                _sensors.StartPolling(PollIntervalMs);
-            }
-            if (_fans is not null)
-            {
-                _fans.FansChanged += OnReadingsChanged;
-                _fans.StartPolling(PollIntervalMs);
-            }
+            _updates = new ReadingUpdateCoordinator(_hardware.Sensors, _hardware.Fans,
+                action => _uiContext!.Post(_ => action(), null));
+            _updates.ReadingsApplied += () => Refresh(changed: true);
+            _updates.Start();
+            _updates.Schedule();
             _monitor = new GroupProfileMonitor(_log.Write);
             _monitor.MatchChanged += OnGroupMatchChanged;
             _monitor.Configure(_settings.ProfileGroups);
             _monitor.StartPolling(5000);
-            _power = new PowerService(_log, Readings);
-            _power.Expired += OnPowerExpired;
-            _power.Configure(_settings.Power);
-            _power.Start();
-            _ = MigrateAutostartAsync(_stopping.Token);
+            if (_store.ReadError is { } problem)
+                Warn(_strings.T("settings.recovery", problem));
+            else if (await _configuration.SynchronizeAsync() is { } error && !_exitRequested)
+                Warn(_strings.T("settings.partial", error));
+            if (!_exitRequested && _hardware.Error is { } issue)
+                Warn(_strings.T("hardware.failed", issue));
         }
         catch (Exception error)
         {
@@ -132,63 +116,15 @@ public sealed class TrayAppContext : ApplicationContext
         }
     }
 
-    /// <summary>Переносит автозапуск со старого имени задачи на новое после переименования.</summary>
-    private async Task MigrateAutostartAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            if (await Autostart.RemoveLegacyAsync(cancellationToken).ConfigureAwait(false))
-            {
-                _log.Write("Автозапуск: переношу задачу SysTempControl на AntiHeatGuard.");
-                var failure = await Autostart.SetAsync(true, cancellationToken).ConfigureAwait(false);
-                if (failure is not null)
-                    _log.Write($"Автозапуск: не удалось создать задачу — {failure}");
-            }
-        }
-        catch (Exception error)
-        {
-            Report("Миграция автозапуска", error);
-        }
-    }
-
-    private async Task OpenSensorsAsync()
-    {
-        try
-        {
-            var sensors = await Task.Run(() => new SensorService(_log.Write));
-            if (_exitRequested)
-                await sensors.StopAsync();
-            else
-                _sensors = sensors;
-        }
-        catch (Exception error)
-        {
-            Report("Датчики недоступны", error);
-        }
-    }
-
-    private async Task OpenFansAsync()
-    {
-        try
-        {
-            var fans = await Task.Run(() => new FanService(_sensors?.Emergency, _log.Write, _strings.T("fan.name")));
-            if (_exitRequested)
-                await fans.StopAsync();
-            else
-                _fans = fans;
-        }
-        catch (Exception error)
-        {
-            Report("Вентиляторы недоступны", error);
-        }
-    }
+    private static void Warn(string message) =>
+        MessageBox.Show(message, "Anti Heat Guard", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
     private void RebuildMenu()
     {
         var builder = new TrayMenu(_strings);
         var previous = _menu;
         _menu = builder.Build(Readings, FanReadings, _settings,
-            _cooling?.AppliedMode ?? ManualModeName(), BuildCommands());
+            Cooling?.AppliedMode ?? ManualModeName(), BuildCommands());
         _tray.SetMenu(_menu);
         previous.Dispose();
     }
@@ -220,8 +156,10 @@ public sealed class TrayAppContext : ApplicationContext
     private void ShowSettings()
     {
         using var form = new SettingsForm(_strings, _settings, Readings, FanReadings, _mode,
-            _cooling?.AppliedMode ?? ManualModeName(), BuildCommands(), _log.Write);
-        form.ShowDialog();
+            Cooling?.AppliedMode ?? ManualModeName(), BuildCommands(), _log.Write, _configuration);
+        _settingsForm = form;
+        try { form.ShowDialog(); }
+        finally { _settingsForm = null; }
     }
 
     private void SelectSensor(SensorReading reading, bool enabled)
@@ -231,7 +169,7 @@ public sealed class TrayAppContext : ApplicationContext
         SaveSettings();
         UpdateVisible();
         _tray.Sync(_mode, AllRows());
-        Refresh(force: true);
+        Refresh();
     }
 
     private void SelectFan(FanReading fan, bool enabled)
@@ -241,12 +179,12 @@ public sealed class TrayAppContext : ApplicationContext
         SaveSettings();
         UpdateVisible();
         _tray.Sync(_mode, AllRows());
-        Refresh(force: true);
+        Refresh();
     }
 
     private void SelectFanMode(string name)
     {
-        _cooling?.SelectFanMode(name, _monitor?.CurrentMatch);
+        Cooling?.SelectFanMode(name, _monitor?.CurrentMatch);
         RebuildMenu();
     }
 
@@ -255,7 +193,7 @@ public sealed class TrayAppContext : ApplicationContext
         using var form = new ProfilesForm(_settings.Profiles, _strings);
         if (form.ShowDialog() != DialogResult.OK) return;
 
-        _cooling?.UpdateProfiles(_settings.Profiles.Select(ProfilesEditorState.Clone).ToArray(),
+        Cooling?.UpdateProfiles(_settings.Profiles.Select(ProfilesEditorState.Clone).ToArray(),
             _monitor?.CurrentMatch);
         RebuildMenu();
     }
@@ -265,13 +203,13 @@ public sealed class TrayAppContext : ApplicationContext
         using var form = new GroupsForm(_settings.ProfileGroups, _settings.Profiles, _strings);
         if (form.ShowDialog() != DialogResult.OK) return;
 
-        _cooling?.UpdateGroups(_settings.ProfileGroups.Select(GroupsEditorState.Clone).ToArray());
+        Cooling?.UpdateGroups(_settings.ProfileGroups.Select(GroupsEditorState.Clone).ToArray());
         SaveSettings();
         // Монитор сам пересчитает совпадение и включит нужный режим.
         _monitor?.Configure(_settings.ProfileGroups);
     }
 
-    private string ManualModeName() => _cooling?.ManualModeName() ?? _settings.ActiveProfile;
+    private string ManualModeName() => Cooling?.ManualModeName() ?? _settings.ActiveProfile;
 
     /// <summary>
     /// Применяет режим, выбранный группами программ либо вручную.
@@ -279,7 +217,7 @@ public sealed class TrayAppContext : ApplicationContext
     /// </summary>
     private void ApplyDesiredMode(bool force = false)
     {
-        _cooling?.ApplyDesiredMode(_monitor?.CurrentMatch, force);
+        Cooling?.ApplyDesiredMode(_monitor?.CurrentMatch, force);
         RebuildMenu();
     }
 
@@ -301,7 +239,7 @@ public sealed class TrayAppContext : ApplicationContext
         _settings.Mode = mode.ToString();
         SaveSettings();
         ApplyMode();
-        Refresh(force: true);
+        Refresh();
     }
 
     private void SelectStyle(string style)
@@ -340,46 +278,39 @@ public sealed class TrayAppContext : ApplicationContext
 
     private void SetShutdownTimer(int minutes)
     {
-        _settings.Power.ShutdownAt = minutes > 0 ? DateTime.Now.AddMinutes(minutes) : null;
-        SaveSettings();
-        _power?.Configure(_settings.Power);
-        RebuildMenu();
-        _log.Write(minutes > 0
-            ? $"Таймер выключения: через {minutes} мин"
-            : "Таймер выключения отменён");
+        _settings.Power.SetShutdownTimer(minutes);
+        CommitPower();
     }
 
     private void SetKeepAwake(string mode)
     {
-        _settings.Power.KeepAwake = mode;
-        _settings.Power.KeepAwakeUntil =
-            mode.StartsWith('M') && int.TryParse(mode[1..], out var minutes)
-                ? DateTime.Now.AddMinutes(minutes)
-                : null;
-        SaveSettings();
-        _power?.Configure(_settings.Power);
-        RebuildMenu();
-        _log.Write($"Бодрствование: {mode}");
+        _settings.Power.SetKeepAwake(mode);
+        CommitPower();
     }
 
     private void SetOverheat(bool enabled)
     {
         _settings.Power.OverheatProtection = enabled;
-        SaveSettings();
-        _log.Write(enabled ? "Защита от перегрева: включена" : "Защита от перегрева: выключена");
+        CommitPower();
     }
 
     private void SetOverheatTemp(float temp)
     {
         _settings.Power.OverheatTemp = temp;
-        SaveSettings();
-        RebuildMenu();
+        CommitPower();
     }
 
     private void SetOverheatSeconds(int seconds)
     {
         _settings.Power.OverheatSeconds = seconds;
+        CommitPower();
+    }
+
+    private void CommitPower()
+    {
+        _hardware?.ConfigurePower();
         SaveSettings();
+        _settingsForm?.ReloadPower();
         RebuildMenu();
     }
 
@@ -417,18 +348,18 @@ public sealed class TrayAppContext : ApplicationContext
             SetOverheatSeconds((int)value * 60);
     }
 
-    /// <summary>Возвращает доменное событие питания на UI-поток перед обновлением меню.</summary>
-    private void OnPowerExpired()
+    private void OnPowerExpired() => _uiContext?.Post(_ =>
     {
-        if (_exitRequested) return;
-        if (_uiContext is { } context && SynchronizationContext.Current != context)
-        {
-            context.Post(_ => OnPowerExpired(), null);
-            return;
-        }
+        if (_exitRequested || _hardware?.ApplyExpirations() != true) return;
         SaveSettings();
+        _settingsForm?.ReloadPower();
         RebuildMenu();
-    }
+    }, null);
+
+    private void OnPowerFailed(string details) => _uiContext?.Post(_ =>
+    {
+        if (!_exitRequested) Warn(_strings.T("power.failed", details));
+    }, null);
 
     private void ShowAbout()
     {
@@ -436,51 +367,15 @@ public sealed class TrayAppContext : ApplicationContext
         about.ShowDialog();
     }
 
-    /// <summary>
-    /// Полный сброс на рекомендуемые настройки: все датчики и вентиляторы показаны,
-    /// оба правила усиления включены, режим «Оптимальный», автозапуск включён.
-    /// Язык и положение виджета сохраняются. Спрашивает подтверждение.
-    /// </summary>
-    private void ResetSettings()
+    private async void ResetSettings()
     {
-        var answer = MessageBox.Show(_strings.T("reset.confirm"),
-            "Anti Heat Guard", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-        if (answer != DialogResult.Yes) return;
-
-        _settings.DisabledSensorIds = [];
-        _settings.DisabledFanIds = [];
-        _settings.FanRules = [];
-        _settings.Profiles = ProfileLibrary.Defaults();
-        _settings.ProfileGroups = [];
-        _settings.StaticPresets = StaticLibrary.Defaults();
-        _settings.ActiveProfile = ProfileLibrary.Optimal;
-        _settings.ActiveStaticPreset = "";
-        _settings.Mode = "Tray";
-        _settings.WidgetStyle = "Full";
-        _settings.WidgetTopMost = true;
-        _settings.LoggingEnabled = false;
-        _settings.Power = new PowerSettings();
-        _log.SetEnabled(false);
-
-        _settings.ApplyTo(Readings);
-        _settings.ApplyToFans(FanReadings);
-        _cooling?.Initialize();
-
-        _mode = DisplayMode.Tray;
-        _widget?.SetStyle();
-        _widget?.SetTopMost();
-        UpdateVisible();
-        ApplyMode();
-        Refresh(force: true);
-        _monitor?.Configure(_settings.ProfileGroups);
-        _power?.Configure(_settings.Power);
-        RebuildMenu();
-        EnableAutostart();
-        _log.Write("Настройки сброшены на рекомендуемые");
+        if (MessageBox.Show(_strings.T("reset.confirm"), "Anti Heat Guard",
+            MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            await ReplaceSettingsAsync(null);
     }
 
     /// <summary>Сохраняет весь текущий профиль настроек в выбранный JSON-файл.</summary>
-    private void ExportSettings()
+    private async void ExportSettings()
     {
         using var dialog = new SaveFileDialog
         {
@@ -493,12 +388,13 @@ public sealed class TrayAppContext : ApplicationContext
 
         try
         {
-            File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(_settings, JsonOptions));
+            await SettingsTransfer.ExportAsync(_settings, dialog.FileName);
+            if (_exitRequested) return;
             _log.Write($"Настройки сохранены в {dialog.FileName}");
             MessageBox.Show(_strings.T("settings.exportOk", dialog.FileName),
                 "Anti Heat Guard", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception error)
         {
             MessageBox.Show(_strings.T("settings.exportError", error.Message),
                 "Anti Heat Guard", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -506,7 +402,7 @@ public sealed class TrayAppContext : ApplicationContext
     }
 
     /// <summary>Загружает профиль настроек из JSON-файла и применяет всё сразу.</summary>
-    private void ImportSettings()
+    private async void ImportSettings()
     {
         using var dialog = new OpenFileDialog
         {
@@ -515,58 +411,40 @@ public sealed class TrayAppContext : ApplicationContext
         };
         if (dialog.ShowDialog() != DialogResult.OK) return;
 
-        AppSettings imported;
-        try
-        {
-            imported = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(dialog.FileName))
-                ?? throw new JsonException("empty file");
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
-        {
-            MessageBox.Show(_strings.T("settings.importError", error.Message),
-                "Anti Heat Guard", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
-
-        SettingsNormalization.Apply(imported);
-        ApplyImported(imported);
-        _log.Write($"Настройки загружены из {dialog.FileName}");
-        MessageBox.Show(_strings.T("settings.importOk", dialog.FileName),
-            "Anti Heat Guard", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        await ReplaceSettingsAsync(dialog.FileName);
     }
 
-    /// <summary>Переносит импортированные настройки и переприменяет все подсистемы.</summary>
-    private void ApplyImported(AppSettings imported)
+    private async Task ReplaceSettingsAsync(string? path)
     {
-        _settings.CopyFrom(imported);
+        var error = await _configuration!.ReplaceAsync(path, ApplyLoadedSettings);
+        if (_exitRequested) return;
+        if (error is not null) Warn(_strings.T("settings.partial", error));
+        else if (path is not null)
+            MessageBox.Show(_strings.T("settings.importOk", path), "Anti Heat Guard",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private void ApplyLoadedSettings()
+    {
+        // Открытая форма содержит снимок прежних настроек. Не даём OK записать его поверх импорта.
+        if (_settingsForm is { IsDisposed: false } form) form.DialogResult = DialogResult.Cancel;
         _strings = Strings.Load(_settings.Language, _log.Write);
         UiTheme.Configure(_settings.UiTransparency, _settings.UiAccent);
         _mode = TrayPresentation.ParseMode(_settings.Mode);
         _log.SetEnabled(_settings.LoggingEnabled);
         _settings.ApplyTo(Readings);
         _settings.ApplyToFans(FanReadings);
-        _cooling?.Initialize();
-        _widget?.SetStyle();
-        _widget?.SetTopMost();
+        _hardware?.InitializeCooling();
+        foreach (var fan in FanReadings) fan.Localize(_strings);
+        _widget?.Hide();
         UpdateVisible();
         ApplyMode();
-        Refresh(force: true);
+        Refresh();
         _monitor?.Configure(_settings.ProfileGroups);
-        _power?.Configure(_settings.Power);
+        if (_monitor?.CurrentMatch is { } match && _settings.ProfileGroups.Any(g => g.ProfileName == match))
+            Cooling?.ApplyDesiredMode(match);
+        _hardware?.ConfigurePower(restore: true);
         RebuildMenu();
-    }
-
-    private async void EnableAutostart()
-    {
-        try
-        {
-            var error = await Autostart.SetAsync(true, _stopping.Token);
-            if (error is not null)
-                _log.Write($"Автозапуск не включён: {error}");
-        }
-        catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
-        {
-        }
     }
 
     private void SaveSettings() => _store.QueueSave(_settings);
@@ -585,24 +463,9 @@ public sealed class TrayAppContext : ApplicationContext
             _widget?.Hide();
     }
 
-    private void OnReadingsChanged()
+    private void Refresh(bool changed = false)
     {
-        var ui = _uiContext;
-        if (ui is null || _exitRequested || Interlocked.Exchange(ref _renderQueued, 1) != 0) return;
-        ui.Post(_ =>
-        {
-            Interlocked.Exchange(ref _renderQueued, 0);
-            if (!_exitRequested)
-                Refresh();
-        }, null);
-    }
-
-    private void Refresh(bool force = false)
-    {
-        var changed = _sensors?.ApplyLatest() == true;
-        changed |= _fans?.ApplyLatest() == true;
-        if (!force && !changed) return;
-
+        if (_exitRequested) return;
         _tray.Refresh(_visible);
         _widget?.Refresh();
         if (changed && _log.Enabled)
@@ -619,6 +482,7 @@ public sealed class TrayAppContext : ApplicationContext
         _exitRequested = true;
         Application.Idle -= InitializeOnIdle;
         _stopping.Cancel();
+        _configuration?.StopAcceptingChanges();
         try { await StopBackgroundWorkAsync(); }
         finally { base.ExitThreadCore(); }
     }
@@ -629,16 +493,18 @@ public sealed class TrayAppContext : ApplicationContext
     {
         try
         {
-            await _initialization.ConfigureAwait(false);
-            _monitor?.Dispose();
-            _power?.Dispose();
-            await Task.WhenAll(_sensors?.StopAsync() ?? Task.CompletedTask,
-                _fans?.StopAsync() ?? Task.CompletedTask,
-                _store.FlushAsync(), Autostart.WaitForIdleAsync()).ConfigureAwait(false);
+            _updates?.Dispose();
+            _hardware?.Detach();
+            await _initialization;
+            await Task.WhenAll(_hardware?.StopAsync() ?? Task.CompletedTask,
+                _monitor?.StopAsync() ?? Task.CompletedTask,
+                _configuration?.WaitForIdleAsync() ?? Task.CompletedTask);
+            if (_store.ReadError is null) await _store.FlushAsync();
         }
         catch (Exception error)
         {
             Report("Ошибка завершения", error);
+            Warn(_strings.T("exit.failed", error.Message));
         }
         finally
         {
@@ -657,17 +523,11 @@ public sealed class TrayAppContext : ApplicationContext
         if (disposing && !_disposed)
         {
             _disposed = true;
+            _configuration?.StopAcceptingChanges();
             Application.Idle -= InitializeOnIdle;
             _exitRequested = true;
             _stopping.Cancel();
-            if (_sensors is not null)
-                _sensors.TemperaturesChanged -= OnReadingsChanged;
-            if (_fans is not null)
-                _fans.FansChanged -= OnReadingsChanged;
-            if (_monitor is not null)
-                _monitor.MatchChanged -= OnGroupMatchChanged;
-            if (_power is not null)
-                _power.Expired -= OnPowerExpired;
+            if (_monitor is not null) _monitor.MatchChanged -= OnGroupMatchChanged;
             _widget?.Dispose();
             _tray.Dispose();
             _menu.Dispose();

@@ -6,6 +6,16 @@ namespace SysTempControl;
 /// </summary>
 public sealed class PowerSettings
 {
+    internal void SetShutdownTimer(int minutes) =>
+        ShutdownAt = minutes > 0 ? DateTime.Now.AddMinutes(minutes) : null;
+
+    internal void SetKeepAwake(string mode)
+    {
+        KeepAwake = mode;
+        KeepAwakeUntil = mode.StartsWith('M') && int.TryParse(mode[1..], out var minutes)
+            ? DateTime.Now.AddMinutes(minutes) : null;
+    }
+
     /// <summary>Когда выключить ПК; null — таймер не задан.</summary>
     public DateTime? ShutdownAt { get; set; }
 

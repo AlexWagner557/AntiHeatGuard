@@ -1,66 +1,40 @@
 namespace SysTempControl;
 
-internal interface IScheduleService
-{
-    Task<string?> ApplyAsync(ScheduleSettings settings, CancellationToken cancellationToken = default);
-    Task<string?> DeleteAllAsync(ScheduleSettings settings, CancellationToken cancellationToken = default);
-}
-
 /// <summary>Синхронизирует JSON-настройки с ежедневными задачами Планировщика Windows.</summary>
-internal sealed class ScheduleService(Action<string> log) : IScheduleService
+internal sealed class ScheduleService(Action<string> log)
 {
     private readonly SemaphoreSlim _gate = new(1);
     internal static readonly string ShutdownExecutable = Path.Combine(Environment.SystemDirectory, "shutdown.exe");
     internal const string ShutdownArguments = "/s /f /t 60";
 
-    public async Task<string?> ApplyAsync(ScheduleSettings settings,
-        CancellationToken cancellationToken = default)
+    public Task<string?> ApplyAsync(ScheduleSettings settings, CancellationToken cancellationToken = default) =>
+        SynchronizeAsync(settings, clear: false, cancellationToken);
+
+    public Task<string?> DeleteAllAsync(ScheduleSettings settings, CancellationToken cancellationToken = default) =>
+        SynchronizeAsync(settings, clear: true, cancellationToken);
+
+    private async Task<string?> SynchronizeAsync(ScheduleSettings owner, bool clear, CancellationToken token)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        if (clear) owner.DisableAll();
+        var snapshot = owner.Snapshot();
+        await _gate.WaitAsync(token);
         try
         {
-            var errors = new List<string>();
-            if (await Autostart.RemoveLegacyAsync(cancellationToken).ConfigureAwait(false))
-            {
-                var migrationError = await Autostart.SetAsync(true, cancellationToken).ConfigureAwait(false);
-                if (migrationError is not null) errors.Add($"Перенос автозапуска: {migrationError}");
-            }
-            await ApplyShutdown(settings, errors, cancellationToken).ConfigureAwait(false);
+            // Захватываем намерение до ожидания, а итог предыдущей операции — только после него.
+            snapshot.ManagedProgramTasks = owner.ManagedProgramTasks;
+            snapshot.TrackPrograms();
+            var attempted = snapshot.ManagedProgramTasks;
+            owner.ManagedProgramTasks = [.. attempted];
 
-            var desired = settings.Programs.ToDictionary(program => ScheduleIdentity.ProgramTask(program.Id),
-                StringComparer.OrdinalIgnoreCase);
-            var managed = new List<string>();
-            foreach (var name in settings.ManagedProgramTasks.Where(ScheduleIdentity.IsManagedProgramTask))
-                if (!desired.ContainsKey(name) && !await Delete(name, errors, cancellationToken).ConfigureAwait(false))
-                    managed.Add(name);
-            foreach (var program in settings.Programs)
-            {
-                var name = ScheduleIdentity.ProgramTask(program.Id);
-                if (!program.Enabled)
-                {
-                    if (!await Delete(name, errors, cancellationToken).ConfigureAwait(false)) managed.Add(name);
-                    continue;
-                }
-                if (string.IsNullOrWhiteSpace(program.Path))
-                {
-                    errors.Add($"{program.Name}: не указан путь к программе");
-                    continue;
-                }
-
-                var time = ScheduleTime.Normalize(program.Time, "08:00");
-                var xml = ScheduledTaskDefinition.Daily(name, program.Path, program.Arguments, time, elevated: false);
-                var result = await ScheduledTaskRunner.CreateFromXmlAsync(name, xml, cancellationToken)
-                    .ConfigureAwait(false);
-                if (result.ExitCode != 0) errors.Add($"{program.Name}: {result.Output}");
-                else
-                {
-                    managed.Add(name);
-                    log($"Расписание программы: {program.Name}, ежедневно в {time}");
-                }
-            }
-
-            settings.ManagedProgramTasks = managed;
-            return errors.Count == 0 ? null : string.Join(Environment.NewLine, errors);
+            // Только снимок передаётся фоновому коду. Итог публикуется в контексте владельца.
+            var error = clear
+                ? await ScheduledTaskCleanup.DeleteAsync(snapshot, ScheduledTaskRunner.RunAsync, token)
+                : await ApplySnapshotAsync(snapshot, token);
+            var added = owner.ManagedProgramTasks.Except(attempted, StringComparer.OrdinalIgnoreCase);
+            owner.ManagedProgramTasks = snapshot.ManagedProgramTasks.Union(added, StringComparer.OrdinalIgnoreCase).ToList();
+            if (clear && error is null) log("Удаление заданий AHG подтверждено Планировщиком Windows");
+            return error;
         }
         finally
         {
@@ -68,23 +42,41 @@ internal sealed class ScheduleService(Action<string> log) : IScheduleService
         }
     }
 
-    /// <summary>Удаляет все задачи из папки AHG, включая автозапуск, не затрагивая чужие задачи.</summary>
-    public async Task<string?> DeleteAllAsync(ScheduleSettings settings,
-        CancellationToken cancellationToken = default)
+    private async Task<string?> ApplySnapshotAsync(ScheduleSettings settings, CancellationToken token)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        var errors = new List<string>();
+        if (await Autostart.RemoveLegacyAsync(token).ConfigureAwait(false))
         {
-            settings.DisableAll();
-            var error = await ScheduledTaskCleanup.DeleteAsync(settings, ScheduledTaskRunner.RunAsync,
-                cancellationToken).ConfigureAwait(false);
-            if (error is null) log("Удаление заданий AHG подтверждено Планировщиком Windows");
-            return error;
+            var migrationError = await Autostart.SetAsync(true, token).ConfigureAwait(false);
+            if (migrationError is not null) errors.Add($"Перенос автозапуска: {migrationError}");
         }
-        finally
+        await ApplyShutdown(settings, errors, token).ConfigureAwait(false);
+
+        var desired = settings.Programs.Where(program => program.Enabled)
+            .ToDictionary(program => ScheduleIdentity.ProgramTask(program.Id), StringComparer.OrdinalIgnoreCase);
+        var managed = new List<string>();
+        foreach (var name in settings.ManagedProgramTasks)
         {
-            _gate.Release();
+            // Исключаем имя из учёта только после подтверждённого удаления.
+            if (desired.ContainsKey(name) || !await Delete(name, errors, token).ConfigureAwait(false))
+                managed.Add(name);
         }
+        foreach (var (name, program) in desired)
+        {
+            if (string.IsNullOrWhiteSpace(program.Path) || !ScheduleTime.TryParse(program.Time, out _))
+            {
+                errors.Add($"{program.Name}: проверьте путь и время запуска");
+                continue;
+            }
+
+            var xml = ScheduledTaskDefinition.Daily(name, program.Path, program.Arguments, program.Time, elevated: false);
+            var result = await ScheduledTaskRunner.CreateFromXmlAsync(name, xml, token).ConfigureAwait(false);
+            if (result.ExitCode != 0) errors.Add($"{program.Name}: {result.Output}");
+            else log($"Расписание программы: {program.Name}, ежедневно в {program.Time}");
+        }
+
+        settings.ManagedProgramTasks = managed;
+        return errors.Count == 0 ? null : string.Join(Environment.NewLine, errors);
     }
 
     private async Task ApplyShutdown(ScheduleSettings settings, List<string> errors,

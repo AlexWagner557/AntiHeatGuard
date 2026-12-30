@@ -58,7 +58,7 @@ internal sealed class FanControlEngine
                 if (boosting && fan.Number > 0) continue;
                 var target = emergency ? 100 : ProfileTarget(fan, now, returning);
                 if (target is { } percent) Apply(fan, percent);
-                else if (fan.LastPercent.HasValue) ReleaseControl(fan);
+                else if (fan.NeedsRelease) ReleaseControl(fan);
             }
             catch (Exception error)
             {
@@ -101,6 +101,9 @@ internal sealed class FanControlEngine
     {
         percent = Math.Clamp(percent, 0, 100);
         if (fan.LastPercent == percent) return;
+        // Потеря подтверждения не означает, что контроллер не получил команду.
+        fan.NeedsRelease = true;
+        fan.LastPercent = null;
         if (!_backend.TryApply(fan.Reading, fan.Number, percent, out var error))
         {
             _log?.Invoke($"Вентилятор {fan.Reading.DisplayName}: {error}");
@@ -137,29 +140,51 @@ internal sealed class FanControlEngine
     {
         if (_emergency) ReportEmergencyRpms();
         _emergency = false;
+        var restored = true;
         try
         {
+            for (var attempt = 0; attempt < 3 && _fans.Any(fan => fan.NeedsRelease); attempt++)
+            {
+                var visitedMsi = false;
+                foreach (var fan in _fans)
+                {
+                    if (!fan.NeedsRelease || (fan.Number > 0 && visitedMsi)) continue;
+                    if (fan.Number > 0) visitedMsi = true;
+                    try { ReleaseControl(fan, releaseAllMsi: true); }
+                    catch (Exception error) { _log?.Invoke($"Возврат управления {fan.Reading.DisplayName}: {error.Message}"); }
+                }
+            }
             foreach (var fan in _fans)
             {
-                if (fan.LastPercent.HasValue) ReleaseControl(fan);
+                restored &= !fan.NeedsRelease;
                 Publish(fan, fan.LastPercent);
             }
         }
         finally
         {
-            _boost?.RestoreOnExit();
+            if (_boost?.RestoreOnExit() == false) restored = false;
         }
+        if (!restored) throw new InvalidOperationException("Не подтверждён возврат управления вентиляторами.");
     }
 
-    private void ReleaseControl(FanRuntime fan)
+    private void ReleaseControl(FanRuntime fan, bool releaseAllMsi = false)
     {
         if (fan.Number > 0)
         {
             // MSI использует общий флаг пользовательских кривых.
-            var others = _fans.Any(other => other != fan && other.Number > 0 && other.LastPercent.HasValue);
-            if (!others && !_backend.ReleaseMsi(out var error))
+            var others = !releaseAllMsi && _fans.Any(other => other != fan && other.Number > 0 && other.NeedsRelease);
+            var success = others
+                ? _backend.ReleaseMsiCurve(fan.Number, out var error)
+                : _backend.ReleaseMsi(out error);
+            if (!success)
             {
                 _log?.Invoke($"Вентилятор {fan.Reading.DisplayName}: не отпущен: {error}");
+                return;
+            }
+            if (releaseAllMsi)
+            {
+                foreach (var other in _fans)
+                    if (other.Number > 0) other.Released();
                 return;
             }
         }
@@ -169,7 +194,7 @@ internal sealed class FanControlEngine
             return;
         }
 
-        fan.LastPercent = null;
+        fan.Released();
     }
 
     private sealed class FanRuntime(FanReading reading, int index, int number)
@@ -179,9 +204,16 @@ internal sealed class FanControlEngine
         internal readonly int Number = number;
         internal FanRule? Rule;
         internal FanRuleEngine? Engine;
+        internal bool NeedsRelease;
         internal int? LastPercent;
         internal int? PublishedPercent;
         internal int? StaticPercent;
         internal float? PeakRpm;
+
+        internal void Released()
+        {
+            NeedsRelease = false;
+            LastPercent = null;
+        }
     }
 }

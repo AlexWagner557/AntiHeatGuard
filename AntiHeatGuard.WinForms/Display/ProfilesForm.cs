@@ -29,7 +29,7 @@ internal sealed class ProfilesForm : Form
     {
         _strings = strings;
         _targets = profiles;
-        _copies = profiles.Select(Clone).ToList();
+        _copies = new ProfilesEditorState(profiles).Items;
 
         Text = Caption("profiles.title");
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -55,7 +55,7 @@ internal sealed class ProfilesForm : Form
         Configure(_maxPercent, 10, 100);
         Configure(_baselinePercent, 0, 100);
         Configure(_armSeconds, 0, 120);
-        Configure(_releaseSeconds, 5, 600);
+        Configure(_releaseSeconds, 0, 600);
 
         AddRow(layout, 0, Caption("profiles.profile"), _selector);
         AddRow(layout, 1, Caption("profiles.name"), _name);
@@ -131,9 +131,8 @@ internal sealed class ProfilesForm : Form
     private void AddProfile()
     {
         CommitCurrent();
-        var copy = _current >= 0 && _current < _copies.Count
-            ? Clone(_copies[_current])
-            : Clone(_copies[0]);
+        var source = _current >= 0 && _current < _copies.Count ? _copies[_current] : _copies[0];
+        var copy = ProfilesEditorState.Clone(source);
         copy.Name = UniqueName(Caption("profiles.newName"));
         _copies.Add(copy);
         _updating = true;
@@ -217,16 +216,7 @@ internal sealed class ProfilesForm : Form
     {
         CommitCurrent();
         foreach (var profile in _copies)
-        {
-            if (profile.FullSpeedTemp <= profile.EnterTemp)
-                profile.FullSpeedTemp = profile.EnterTemp + 5;
-            if (profile.MaxPercent < profile.MinPercent)
-                profile.MaxPercent = profile.MinPercent;
-            // Рампа не должна проседать ниже базовой скорости на входе в усиление.
-            if (profile.MinPercent < profile.BaselinePercent)
-                profile.MinPercent = profile.BaselinePercent;
-        }
-
+            ProfilesEditorState.Normalize(profile);
         ProfileLibrary.NormalizeNames(_copies);
         _targets.Clear();
         _targets.AddRange(_copies);
@@ -238,15 +228,4 @@ internal sealed class ProfilesForm : Form
         return Math.Min(input.Maximum, Math.Max(input.Minimum, number));
     }
 
-    private static CoolingProfile Clone(CoolingProfile source) => new()
-    {
-        Name = source.Name,
-        EnterTemp = source.EnterTemp,
-        FullSpeedTemp = source.FullSpeedTemp,
-        MinPercent = source.MinPercent,
-        MaxPercent = source.MaxPercent,
-        BaselinePercent = source.BaselinePercent,
-        ArmSeconds = source.ArmSeconds,
-        ReleaseSeconds = source.ReleaseSeconds
-    };
 }

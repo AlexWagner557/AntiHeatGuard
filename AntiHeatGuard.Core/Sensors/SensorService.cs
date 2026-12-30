@@ -13,6 +13,8 @@ internal sealed class SensorService : ISensorService
     public IReadOnlyList<HardwareDevice> Devices { get; }
     internal EmergencyCooling Emergency { get; }
     internal event Action? TemperaturesChanged;
+    // Синхронно на потоке замера, включая неизменившиеся кадры. Пустой кадр — ошибка опроса.
+    internal event Action<ReadOnlySpan<float?>, long>? Sampled;
 
     event Action? IReadingSnapshotSource.Changed
     {
@@ -68,16 +70,26 @@ internal sealed class SensorService : ISensorService
     private void Update()
     {
         var temperatures = _snapshots.SamplingBuffer;
-        Array.Clear(temperatures);
-        var hardwareCount = _hardware.Readings.Count;
-        var hardware = temperatures.AsSpan(0, hardwareCount);
-        _hardware.ReadTemperatures(hardware);
-        Emergency.CheckForHeat(hardware);
-        var disks = temperatures.AsSpan(hardwareCount);
-        _disks.ReadTemperatures(disks);
-        Emergency.CheckForHeat(disks, hardwareCount);
+        try
+        {
+            Array.Clear(temperatures);
+            var hardwareCount = _hardware.Readings.Count;
+            var hardware = temperatures.AsSpan(0, hardwareCount);
+            _hardware.ReadTemperatures(hardware);
+            Emergency.CheckForHeat(hardware);
+            var disks = temperatures.AsSpan(hardwareCount);
+            _disks.ReadTemperatures(disks);
+            Emergency.CheckForHeat(disks, hardwareCount);
+        }
+        catch
+        {
+            Sampled?.Invoke([], Environment.TickCount64);
+            throw;
+        }
         var changed = _snapshots.Publish();
-        Emergency.CheckRecovery(temperatures, Environment.TickCount64);
+        var nowMs = Environment.TickCount64;
+        Emergency.CheckRecovery(temperatures, nowMs);
+        Sampled?.Invoke(temperatures, nowMs);
         if (changed) TemperaturesChanged?.Invoke();
     }
 

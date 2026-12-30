@@ -1,4 +1,4 @@
-using Microsoft.Management.Infrastructure;
+using System.Management;
 using Microsoft.Win32;
 using System.Net.NetworkInformation;
 
@@ -26,14 +26,14 @@ internal static class ResourceDevices
 
     internal static IEnumerable<NetworkInterface> PhysicalAdapters()
     {
-        using var session = CimSession.Create(null);
         var ids = new HashSet<Guid>();
-        foreach (var item in session.QueryInstances(@"root\StandardCimv2", "WQL",
-            "SELECT InterfaceGuid FROM MSFT_NetAdapter WHERE HardwareInterface = TRUE AND Virtual = FALSE"))
+        using var search = new ManagementObjectSearcher(@"\\.\root\StandardCimv2",
+            "SELECT InterfaceGuid FROM MSFT_NetAdapter WHERE HardwareInterface = TRUE AND Virtual = FALSE");
+        using var results = search.Get();
+        foreach (ManagementObject item in results)
         {
             using var device = item;
-            if (Guid.TryParse(device.CimInstanceProperties["InterfaceGuid"]?.Value?.ToString(), out var guid))
-                ids.Add(guid);
+            if (Guid.TryParse(device["InterfaceGuid"]?.ToString(), out var guid)) ids.Add(guid);
         }
 
         return NetworkInterface.GetAllNetworkInterfaces()
@@ -43,17 +43,17 @@ internal static class ResourceDevices
 
     internal static IEnumerable<(string Id, string Kind, string Name, string UniqueId)> Disks()
     {
-        using var session = CimSession.Create(null);
-        foreach (var item in session.QueryInstances(@"root\Microsoft\Windows\Storage", "WQL",
-            "SELECT DeviceId, UniqueId, MediaType, BusType, FriendlyName FROM MSFT_PhysicalDisk"))
+        using var search = new ManagementObjectSearcher(@"\\.\root\Microsoft\Windows\Storage",
+            "SELECT DeviceId, UniqueId, MediaType, BusType, FriendlyName FROM MSFT_PhysicalDisk");
+        using var results = search.Get();
+        foreach (ManagementObject item in results)
         {
             using var disk = item;
-            var fields = disk.CimInstanceProperties;
-            var id = fields["DeviceId"]?.Value?.ToString();
+            var id = disk["DeviceId"]?.ToString();
             if (string.IsNullOrEmpty(id)) continue;
-            var type = Convert.ToInt32(fields["MediaType"]?.Value) switch { 4 => "SSD", 3 => "HDD", _ => "Disk" };
-            var detail = Convert.ToInt32(fields["BusType"]?.Value) == 17 ? "SSD (NVMe)" : fields["FriendlyName"]?.Value?.ToString();
-            var uniqueId = fields["UniqueId"]?.Value?.ToString()?.Trim();
+            var type = Convert.ToInt32(disk["MediaType"]) switch { 4 => "SSD", 3 => "HDD", _ => "Disk" };
+            var detail = Convert.ToInt32(disk["BusType"]) == 17 ? "SSD (NVMe)" : disk["FriendlyName"]?.ToString();
+            var uniqueId = disk["UniqueId"]?.ToString()?.Trim();
             yield return (id, type, detail ?? type, string.IsNullOrEmpty(uniqueId) ? id : uniqueId);
         }
     }

@@ -73,6 +73,7 @@ internal sealed class TrayController : IDisposable
 
     private void AddFanModes(AppSettings settings, string appliedMode)
     {
+        if (_commands.SelectFanMode is not { } selectMode) return;
         var choices = settings.Profiles.Select(profile => (profile.Name, _strings.ModeName(profile.Name))).ToList();
         if (choices.Count == 0) return;
 
@@ -82,7 +83,7 @@ internal sealed class TrayController : IDisposable
         };
         foreach (var (name, label) in choices)
         {
-            var item = Toggle(label, appliedMode == name, () => _commands.SelectFanMode(name));
+            var item = Toggle(label, appliedMode == name, () => selectMode(name));
             _modeItems.Add((name, item));
             _modeParent.Items.Add(item);
         }
@@ -197,7 +198,7 @@ internal sealed record TrayMenuCommands(
     Action ToggleResources,
     Action ToggleTemperature,
     Action<IDisplayRow, bool> SelectItem,
-    Action<string> SelectFanMode,
+    Action<string>? SelectFanMode,
     Action<int> SetShutdownTimer,
     Action<string> SetKeepAwake,
     Action OpenWindow,

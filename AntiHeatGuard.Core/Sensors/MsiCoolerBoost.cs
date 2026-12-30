@@ -7,12 +7,12 @@ internal sealed class MsiCoolerBoost(Func<byte> read, Action<byte> write, Action
     private bool _owned;
     private bool _attempted;
 
-    internal static MsiCoolerBoost? Create(Action<string>? log)
+    internal static MsiCoolerBoost? Create(MsiAcpiWmi wmi, Action<string>? log)
     {
         try
         {
             if (MsiBoostCommand.IsSupported())
-                return new(MsiBoostCommand.Read, MsiBoostCommand.Write, log);
+                return new(() => MsiBoostCommand.Read(wmi), flags => MsiBoostCommand.Write(wmi, flags), log);
         }
         catch (Exception error)
         {
@@ -67,11 +67,12 @@ internal sealed class MsiCoolerBoost(Func<byte> read, Action<byte> write, Action
         return ((read() & Boost) != 0) == enabled;
     }
 
-    internal void RestoreOnExit()
+    internal bool RestoreOnExit()
     {
         for (var attempt = 0; attempt < 3; attempt++)
-            if (TryRestore()) return;
+            if (TryRestore()) return true;
         log?.Invoke("Проверьте Cooler Boost в MSI Center — отключение не подтверждено.");
+        return false;
     }
 
     internal bool TryRestore()

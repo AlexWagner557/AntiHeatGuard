@@ -1,21 +1,19 @@
 namespace SysTempControl;
 
-/// <summary>Опрос принадлежит окну ресурсов. При его закрытии освобождаем счётчики.</summary>
+/// <summary>Один сеанс опроса владеет открытыми счётчиками и последним неприменённым кадром.</summary>
 internal sealed class ResourceMonitor
 {
     private readonly SensorPollLoop _loop;
-    private readonly Action<string>? _log;
-    private ResourceSource? _source;
+    private readonly ResourceSource _source;
     private ResourceSample[]? _pending;
 
-    internal ResourceMonitor(Action<string>? log)
+    internal ResourceMonitor(ResourceSource source, Action<string>? log)
     {
-        _log = log;
-        _loop = new SensorPollLoop(Sample, () => _source?.Dispose(), log);
+        _source = source;
+        _loop = new SensorPollLoop(Sample, source.Dispose, log);
     }
 
-    internal event Action? Changed;
-    internal ResourceReading[] Rows => _source?.Rows ?? [];
+    internal event Action<ResourceMonitor>? Changed;
 
     internal void Start()
     {
@@ -25,15 +23,14 @@ internal sealed class ResourceMonitor
 
     private void Sample()
     {
-        _source ??= new ResourceSource(_log);
-        if (Interlocked.Exchange(ref _pending, _source.Read()) is null) Changed?.Invoke();
+        if (Interlocked.Exchange(ref _pending, _source.Read()) is null) Changed?.Invoke(this);
     }
 
     internal void ApplyLatest()
     {
         var frame = Interlocked.Exchange(ref _pending, null);
         if (frame is null) return;
-        var rows = Rows;
+        var rows = _source.Rows;
         for (int i = 0; i < frame.Length; i++)
             rows[i].Apply(frame[i]);
     }

@@ -117,6 +117,12 @@
                     <!-- Общие -->
                     <StackPanel x:Name="GeneralPage" Padding="34,26" Spacing="18" MaxWidth="1100">
                         <TextBlock local:Loc.Text="settings.tabGeneral" FontSize="32" FontWeight="SemiBold" />
+                        <InfoBar x:Name="RecoveryNotice" Severity="Warning" IsClosable="False" />
+                        <InfoBar x:Name="HardwareNotice" Severity="Warning" IsClosable="False">
+                            <InfoBar.ActionButton>
+                                <Button x:Name="RetryHardware" local:Loc.Content="hardware.retry" Click="RetryHardware_Click" />
+                            </InfoBar.ActionButton>
+                        </InfoBar>
                         <Border Style="{StaticResource CardStyle}">
                             <Grid MinHeight="76" Padding="18,12" ColumnDefinitions="*,Auto">
                                 <StackPanel VerticalAlignment="Center">
@@ -276,7 +282,7 @@
                                     <TextBlock local:Loc.Text="ui.dynamicProfiles" Style="{StaticResource RowTitleStyle}" />
                                     <TextBlock local:Loc.Text="ui.dynamicProfilesDesc" Style="{StaticResource RowDescriptionStyle}" />
                                 </StackPanel>
-                                <Button Grid.Column="1" local:Loc.Content="ui.editProfiles" Click="EditProfiles_Click"
+                                <Button Grid.Column="1" x:Name="EditProfilesButton" local:Loc.Content="ui.editProfiles" Click="EditProfiles_Click"
                                         Padding="18,9" VerticalAlignment="Center" />
                             </Grid>
                         </Border>
@@ -327,7 +333,7 @@
                                     <TextBlock local:Loc.Text="ui.automaticProgramMode" Style="{StaticResource RowTitleStyle}" />
                                     <TextBlock local:Loc.Text="ui.automaticProgramModeDesc" Style="{StaticResource RowDescriptionStyle}" />
                                 </StackPanel>
-                                <Button Grid.Column="1" local:Loc.Content="ui.editGroups" Click="EditGroups_Click"
+                                <Button Grid.Column="1" x:Name="EditGroupsButton" local:Loc.Content="ui.editGroups" Click="EditGroups_Click"
                                         Padding="18,9" VerticalAlignment="Center" />
                             </Grid>
                         </Border>
@@ -450,7 +456,7 @@
                                         <TextBlock local:Loc.Text="ui.launchTasks" Style="{StaticResource RowTitleStyle}" />
                                         <TextBlock local:Loc.Text="ui.launchTasksDesc" Style="{StaticResource RowDescriptionStyle}" />
                                     </StackPanel>
-                                    <Button Grid.Column="1" local:Loc.Content="ui.editTasks" Click="EditSchedules_Click"
+                                    <Button Grid.Column="1" x:Name="EditSchedulesButton" local:Loc.Content="ui.editTasks" Click="EditSchedules_Click"
                                             Padding="18,9" MinWidth="180" VerticalAlignment="Center" />
                                 </Grid>
                                 <Border Style="{StaticResource DividerStyle}" />
@@ -477,7 +483,7 @@
                                     <TextBlock local:Loc.Text="ui.deleteAllAhg" Style="{StaticResource RowTitleStyle}" />
                                     <TextBlock local:Loc.Text="ui.deleteAllAhgDesc" Style="{StaticResource RowDescriptionStyle}" />
                                 </StackPanel>
-                                <Button Grid.Column="1" local:Loc.Content="ui.clearAhg" Click="ClearSchedules_Click"
+                                <Button Grid.Column="1" x:Name="ClearSchedulesButton" local:Loc.Content="ui.clearAhg" Click="ClearSchedules_Click"
                                         Padding="18,9" MinWidth="210" VerticalAlignment="Center" />
                             </Grid>
                         </Border>

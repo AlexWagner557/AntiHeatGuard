@@ -9,6 +9,13 @@ internal sealed class AppShutdownCoordinator(
 {
     private readonly object _gate = new();
     private Task? _running;
+    internal List<string> Failures { get; } = [];
+
+    private void Report(string message)
+    {
+        Failures.Add(message);
+        log?.Invoke(message);
+    }
 
     internal Task RunAsync()
     {
@@ -18,7 +25,7 @@ internal sealed class AppShutdownCoordinator(
     private async Task RunCoreAsync()
     {
         try { detachUi(); }
-        catch (Exception error) { log?.Invoke($"Отключение UI при выходе: {error.Message}"); }
+        catch (Exception error) { Report($"Отключение UI при выходе: {error.Message}"); }
 
         foreach (var step in steps)
         {
@@ -28,11 +35,11 @@ internal sealed class AppShutdownCoordinator(
             }
             catch (TimeoutException)
             {
-                log?.Invoke($"Выход: шаг «{step.Name}» превысил {stepTimeout.TotalSeconds:F0} с");
+                Report($"Выход: шаг «{step.Name}» превысил {stepTimeout.TotalSeconds:F0} с");
             }
             catch (Exception error)
             {
-                log?.Invoke($"Выход: шаг «{step.Name}»: {error.Message}");
+                Report($"Выход: шаг «{step.Name}»: {error.Message}");
             }
         }
     }

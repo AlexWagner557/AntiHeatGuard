@@ -13,6 +13,7 @@ internal sealed class TrayIconCollection(MenuFlyout menu, UiStallMonitor uiDiagn
 {
     private static readonly TimeSpan DetailedThreshold = TimeSpan.FromMilliseconds(50);
     private readonly Dictionary<string, RowIcon> _rowIcons = [];
+    private readonly List<(IDisplayRow Row, RowIcon Icon)> _visible = [];
     private TaskbarIcon? _fallbackTray;
     private RenderedIcon? _fallbackIcon;
     private readonly DispatcherQueue _dispatcher = DispatcherQueue.GetForCurrentThread();
@@ -23,17 +24,45 @@ internal sealed class TrayIconCollection(MenuFlyout menu, UiStallMonitor uiDiagn
     internal void Update(IReadOnlyList<SensorReading> readings, IReadOnlyList<FanReading> fans, string mode)
     {
         using var scope = uiDiagnostics.Measure("TrayIcons.Update");
-        var wanted = mode == "Widget" ? [] :
-            readings.Cast<IDisplayRow>().Concat(fans).Where(row => row.Enabled).ToArray();
-        if (wanted.Length == 0)
+        if (mode == "Widget")
         {
             if (_rowIcons.Count > 0) ClearRowIcons();
+        }
+        else
+        {
+            var index = 0;
+            if (!Matches(readings, ref index) || !Matches(fans, ref index) || index != _visible.Count)
+                SyncRows(readings, fans);
+        }
+
+        if (_visible.Count == 0)
+        {
             EnsureFallbackIcon(readings, fans);
             return;
         }
 
         RemoveFallbackIcon();
-        var wantedByKey = wanted.ToDictionary(WidgetItems.Key, row => row, StringComparer.Ordinal);
+        foreach (var (row, icon) in _visible) icon.Refresh(row);
+    }
+
+    // В обычном кадре меняются только показания. Ключи нужны при смене состава или источников.
+    private bool Matches(IReadOnlyList<IDisplayRow> rows, ref int index)
+    {
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var row = rows[i];
+            if (!row.Enabled) continue;
+            if (index >= _visible.Count || !ReferenceEquals(_visible[index].Row, row)) return false;
+            index++;
+        }
+        return true;
+    }
+
+    private void SyncRows(IReadOnlyList<SensorReading> readings, IReadOnlyList<FanReading> fans)
+    {
+        var wantedByKey = readings.Cast<IDisplayRow>().Concat(fans).Where(row => row.Enabled)
+            .ToDictionary(WidgetItems.Key, row => row, StringComparer.Ordinal);
+        _visible.Clear();
         foreach (var key in _rowIcons.Keys.Where(key => !wantedByKey.ContainsKey(key)).ToArray())
         {
             _rowIcons[key].Dispose();
@@ -46,7 +75,7 @@ internal sealed class TrayIconCollection(MenuFlyout menu, UiStallMonitor uiDiagn
                 icon = new RowIcon(key, menu, uiDiagnostics);
                 _rowIcons.Add(key, icon);
             }
-            icon.Refresh(row);
+            _visible.Add((row, icon));
         }
     }
 
@@ -124,6 +153,7 @@ internal sealed class TrayIconCollection(MenuFlyout menu, UiStallMonitor uiDiagn
     {
         foreach (var icon in _rowIcons.Values) icon.Dispose();
         _rowIcons.Clear();
+        _visible.Clear();
     }
 
     public void Dispose()
@@ -168,16 +198,25 @@ internal sealed class TrayIconCollection(MenuFlyout menu, UiStallMonitor uiDiagn
         {
             using var scope = _uiDiagnostics.Measure("TrayIcon.Refresh");
             var color = TrayIconRenderer.ColorFor(row.Value, row.Thresholds);
-            if (_label != row.IconLabel || _color != color)
+            var label = row.IconLabel;
+            if (_label != label || _color != color)
             {
                 RenderedIcon next;
                 using (_uiDiagnostics.Measure("TrayIcon.Render"))
-                    next = TrayIconRenderer.Create(row.IconLabel, color);
+                    next = TrayIconRenderer.Create(label, color);
+                try
+                {
+                    using (_uiDiagnostics.Measure("TrayIcon.SetIcon")) _tray.Icon = next.Icon;
+                }
+                catch
+                {
+                    next.Dispose();
+                    throw;
+                }
                 var previous = _icon;
                 _icon = next;
-                using (_uiDiagnostics.Measure("TrayIcon.SetIcon")) _tray.Icon = next.Icon;
                 previous?.Dispose();
-                _label = row.IconLabel;
+                _label = label;
                 _color = color;
             }
 

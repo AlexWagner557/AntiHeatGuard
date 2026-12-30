@@ -27,10 +27,12 @@ internal static class SchedulerProcess
         {
             deadline.Token.ThrowIfCancellationRequested();
             using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Процесс не запущен.");
+            using var output = process.StandardOutput;
+            using var errors = process.StandardError;
             try
             {
-                var stdout = process.StandardOutput.ReadToEndAsync(deadline.Token);
-                var stderr = process.StandardError.ReadToEndAsync(deadline.Token);
+                var stdout = output.ReadToEndAsync(deadline.Token);
+                var stderr = errors.ReadToEndAsync(deadline.Token);
                 var exit = process.WaitForExitAsync(deadline.Token);
                 await Task.WhenAll(stdout, stderr, exit).WaitAsync(deadline.Token).ConfigureAwait(false);
                 return new(process.ExitCode, ((await stdout) + (await stderr)).Trim());

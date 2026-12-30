@@ -12,9 +12,11 @@ internal interface ISettingsStore
 
 internal sealed class SettingsStore(string path) : ISettingsStore
 {
-    internal static SettingsStore Default { get; } = new(Path.Combine(
+    internal static readonly string DefaultPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "SysTempControl", "settings.json"));
+        "SysTempControl", "settings.json");
+
+    internal static SettingsStore Default { get; } = new(DefaultPath);
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private readonly object _gate = new();
@@ -22,34 +24,56 @@ internal sealed class SettingsStore(string path) : ISettingsStore
     private bool _writing;
     private Task<bool> _writer = Task.FromResult(true);
 
+    internal string? ReadError { get; private set; }
+
     public async Task<AppSettings> LoadAsync()
     {
-        AppSettings settings;
         try
         {
-            var json = await File.ReadAllTextAsync(path).ConfigureAwait(false);
-            settings = JsonSerializer.Deserialize<AppSettings>(json) ?? new();
+            var (settings, migrated) = await SettingsTransfer.ReadAsync(path).ConfigureAwait(false);
+            ReadError = null;
+            if (migrated && !await WriteAsync(JsonSerializer.Serialize(settings, JsonOptions),
+                    (temp, target) => File.Replace(temp, target, BackupPath())).ConfigureAwait(false))
+                throw new IOException($"Не удалось сохранить копию и обновить настройки: {path}");
+            return settings;
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
-            settings = new AppSettings();
+            ReadError = null;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException
+                                      or InvalidDataException or System.Text.DecoderFallbackException)
         {
-            Trace.TraceWarning("Настройки не прочитаны: {0}", error.Message);
-            settings = new AppSettings();
+            ReadError = error.Message;
+            Trace.TraceWarning("Настройки не прочитаны: {0}", ReadError);
         }
 
-        var migrated = settings.EnabledSensorIds is not null;
-        SettingsNormalization.Apply(settings);
-        if (migrated)
-            await WriteAsync(JsonSerializer.Serialize(settings, JsonOptions)).ConfigureAwait(false);
+        // При ошибке чтения это временный профиль. Автосохранение заблокировано до явного восстановления.
+        var defaults = new AppSettings();
+        SettingsNormalization.Apply(defaults);
+        return defaults;
+    }
 
-        return settings;
+    private string BackupPath() => $"{path}.{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.bak";
+
+    internal async Task RecoverAsync()
+    {
+        if (ReadError is null) return;
+        var backup = BackupPath();
+        try
+        {
+            await Task.Run(() => File.Copy(path, backup)).ConfigureAwait(false);
+        }
+        catch (FileNotFoundException)
+        {
+            // Пользователь уже убрал исходный файл.
+        }
+        ReadError = null;
     }
 
     public void QueueSave(AppSettings settings)
     {
+        if (ReadError is not null) return;
         // Снимаем копию на UI-потоке: пользователь может изменить Settings до начала записи.
         var json = JsonSerializer.Serialize(settings, JsonOptions);
         lock (_gate)
@@ -63,6 +87,7 @@ internal sealed class SettingsStore(string path) : ISettingsStore
 
     public async Task FlushAsync()
     {
+        if (ReadError is not null) throw new IOException(ReadError);
         Task<bool> writer;
         lock (_gate) writer = _writer;
         if (!await writer.ConfigureAwait(false)) throw new IOException($"Could not save settings: {path}");

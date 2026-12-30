@@ -32,6 +32,7 @@ public sealed class PowerSettingsViewModel : ObservableObject
         get => _shutdownMinutes;
         set
         {
+            if (value is not (>= 1 and <= 1440)) return;
             if (!SetProperty(ref _shutdownMinutes, value) || _loading || ShutdownMode != "Custom") return;
             _actions.SetShutdownTimer((int)value);
         }
@@ -56,6 +57,7 @@ public sealed class PowerSettingsViewModel : ObservableObject
         get => _awakeMinutes;
         set
         {
+            if (value is not (>= 1 and <= 1440)) return;
             if (!SetProperty(ref _awakeMinutes, value) || _loading || AwakeMode != "Custom") return;
             _actions.SetKeepAwake($"M{(int)value}");
         }
@@ -77,6 +79,7 @@ public sealed class PowerSettingsViewModel : ObservableObject
         get => _overheatTemp;
         set
         {
+            if (value is not (>= 50 and <= 115)) return;
             if (SetProperty(ref _overheatTemp, value)) ApplyOverheat();
         }
     }
@@ -86,6 +89,7 @@ public sealed class PowerSettingsViewModel : ObservableObject
         get => _overheatMinutes;
         set
         {
+            if (value is not (>= 1 and <= 60)) return;
             if (SetProperty(ref _overheatMinutes, value)) ApplyOverheat();
         }
     }
@@ -110,6 +114,6 @@ public sealed class PowerSettingsViewModel : ObservableObject
 
     private void ApplyOverheat()
     {
-        if (!_loading) _actions.SetOverheat(OverheatEnabled, (float)OverheatTemp, (int)OverheatMinutes * 60);
+        if (!_loading) _actions.SetOverheat(OverheatEnabled, (float)OverheatTemp, (int)Math.Round(OverheatMinutes * 60));
     }
 }

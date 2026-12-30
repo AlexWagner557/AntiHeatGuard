@@ -46,14 +46,16 @@ public sealed class WidgetViewModel : ObservableObject, IDisposable
         RefreshStructure();
     }
 
+    internal static WidgetLayout ParseLayout(string? style) => style switch
+    {
+        "CompactHorizontal" or "CompactH" => WidgetLayout.CompactHorizontal,
+        "CompactVertical" or "CompactV" => WidgetLayout.CompactVertical,
+        _ => WidgetLayout.Full
+    };
+
     public void SetLayout(string? style)
     {
-        Layout = style switch
-        {
-            "CompactHorizontal" or "CompactH" => WidgetLayout.CompactHorizontal,
-            "CompactVertical" or "CompactV" => WidgetLayout.CompactVertical,
-            _ => WidgetLayout.Full
-        };
+        Layout = ParseLayout(style);
         RefreshStructure();
     }
 

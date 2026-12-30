@@ -30,11 +30,11 @@ public sealed partial class WidgetWindow : Window
     private (bool Transparent, bool AccentOnly, string Accent)? _appearance;
     private bool _contentSizeInitialized;
     private bool _allowClose;
-    private bool _showRequested;
 
     internal event Action? CloseRequested;
     internal event Action? PositionChanged;
     internal event Action? MoveFinished;
+    internal bool ShowRequested { get; private set; }
     internal bool IsMoving { get; private set; }
 
     internal WidgetWindow(IEnumerable<IDisplayRow> sources, UiStallMonitor uiDiagnostics, bool resources = false)
@@ -62,11 +62,11 @@ public sealed partial class WidgetWindow : Window
         _input.ExitedMoveSize += OnMoveFinished;
         _appWindow.Closing += OnAppWindowClosing;
         _appWindow.Changed += OnAppWindowChanged;
-        _resizeTimer.Tick += (_, _) => ResizeToContent();
+        _resizeTimer.Tick += OnResizeRequested;
         ViewModel.Rows.CollectionChanged += OnRowsChanged;
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         foreach (var row in ViewModel.Rows) row.PropertyChanged += OnRowPropertyChanged;
-        Root.Loaded += (_, _) => ResizeToContent();
+        Root.Loaded += OnResizeRequested;
     }
 
     public WidgetViewModel ViewModel { get; }
@@ -77,10 +77,14 @@ public sealed partial class WidgetWindow : Window
         RequestResize();
     }
 
-    internal void ApplySettings(AppSettings settings)
+    internal void ApplySettings(AppSettings settings, bool restorePosition = false)
     {
         using var scope = _uiDiagnostics.Measure("Widget.ApplySettings");
-        if (_settings is null) RestorePosition(settings);
+        if (_settings is null || restorePosition)
+        {
+            _contentSizeInitialized = false;
+            RestorePosition(settings);
+        }
         _settings = settings;
 
         if (_presenter.IsAlwaysOnTop != settings.WidgetTopMost)
@@ -103,15 +107,22 @@ public sealed partial class WidgetWindow : Window
 
         ViewModel.SetOrder(_resources ? settings.ResourceOrder : settings.TemperatureOrder);
         var style = _resources ? settings.ResourcesStyle : settings.WidgetStyle;
-        if (_style == style) return;
+        if (_style == style)
+        {
+            if (restorePosition) ResizeToContent();
+            return;
+        }
         _style = style;
+        HorizontalItems.ItemsSource = null;
+        VerticalItems.ItemsSource = null;
         ViewModel.SetLayout(style);
-        HorizontalItems.ItemsSource = ViewModel.IsHorizontal ? ViewModel.Rows : null;
-        if (_resources)
+        if (_resources && ViewModel.IsVertical)
         {
             var template = ViewModel.Layout == WidgetLayout.Full ? "ResourceTemplate" : "ReadingTemplate";
             VerticalItems.ItemTemplate = (DataTemplate)WidgetContent.Resources[template];
         }
+        var activeItems = ViewModel.IsHorizontal ? HorizontalItems : VerticalItems;
+        activeItems.ItemsSource = ViewModel.Rows;
         WidgetContent.Padding = ViewModel.IsHorizontal
             ? new Thickness(10, 4, 10, 4)
             : new Thickness(12, 8, 12, 8);
@@ -121,7 +132,7 @@ public sealed partial class WidgetWindow : Window
     internal void ShowWidget()
     {
         using var scope = _uiDiagnostics.Measure("Widget.Show");
-        _showRequested = true;
+        ShowRequested = true;
         if (ViewModel.Rows.Count == 0) return;
         _appWindow.Show(activateWindow: false);
         UpdateDragRegion();
@@ -130,20 +141,33 @@ public sealed partial class WidgetWindow : Window
 
     internal void HideWidget()
     {
-        _showRequested = false;
-        SavePosition();
+        if (!ShowRequested) return;
+        ShowRequested = false;
+        _resizeTimer.Stop();
+        // Сохраняем оболочку окна, отписываем строки от показаний до следующего показа.
+        ViewModel.ReplaceSources([]);
         _appWindow.Hide();
         ShowWindow(_hwnd, 0); // SW_HIDE: AppWindow.Hide не всегда скрывает отменённое WM_CLOSE.
     }
 
     internal void CloseForExit()
     {
-        SavePosition();
+        if (_allowClose) return;
+        // Позицию сохраняет завершение перемещения. При импорте здесь уже новая конфигурация.
         _allowClose = true;
         _input.EnteredMoveSize -= OnMoveStarted;
         _input.ExitedMoveSize -= OnMoveFinished;
+        _appWindow.Closing -= OnAppWindowClosing;
         _appWindow.Changed -= OnAppWindowChanged;
         _resizeTimer.Stop();
+        _resizeTimer.Tick -= OnResizeRequested;
+        Root.Loaded -= OnResizeRequested;
+        ViewModel.Rows.CollectionChanged -= OnRowsChanged;
+        ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        foreach (var row in ViewModel.Rows) row.PropertyChanged -= OnRowPropertyChanged;
+        HorizontalItems.ItemsSource = null;
+        VerticalItems.ItemsSource = null;
+        Root.DataContext = null;
         ViewModel.Dispose();
         Close();
     }
@@ -180,9 +204,11 @@ public sealed partial class WidgetWindow : Window
             SelectTemplateCore(item);
     }
 
+    private void OnResizeRequested(object? sender, object? args) => ResizeToContent();
+
     private void RequestResize()
     {
-        if (_allowClose || IsMoving || _resizeTimer.IsEnabled) return;
+        if (!ShowRequested || _allowClose || IsMoving || _resizeTimer.IsEnabled) return;
         _resizeTimer.Start();
     }
 
@@ -238,19 +264,22 @@ public sealed partial class WidgetWindow : Window
     {
         if (_allowClose) return;
         args.Cancel = true;
-        DispatcherQueue.TryEnqueue(() => CloseRequested?.Invoke());
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_allowClose && ShowRequested) CloseRequested?.Invoke();
+        });
     }
 
     private void ResizeToContent()
     {
         _resizeTimer.Stop();
-        if (_allowClose || IsMoving) return;
+        if (!ShowRequested || _allowClose || IsMoving) return;
         if (ViewModel.Rows.Count == 0)
         {
             if (_appWindow.IsVisible) _appWindow.Hide();
             return;
         }
-        if (_showRequested && !_appWindow.IsVisible) _appWindow.Show(activateWindow: false);
+        if (!_appWindow.IsVisible) _appWindow.Show(activateWindow: false);
         using var scope = _uiDiagnostics.Measure("Widget.ResizeToContent");
         var scale = Root.XamlRoot?.RasterizationScale ?? 1.0;
         int width;

@@ -18,6 +18,7 @@ internal sealed class FanHardwareSource : IDisposable
     };
 
     private readonly List<FanBinding> _bindings = [];
+    private readonly IHardware[] _pollDevices;
 
     internal IReadOnlyList<FanReading> Readings { get; }
 
@@ -28,10 +29,11 @@ internal sealed class FanHardwareSource : IDisposable
             _computer.Open();
             foreach (var hardware in _computer.Hardware)
             {
-                UpdateTree(hardware);
+                HardwarePolling.InitializeTree(hardware);
                 Discover(hardware);
             }
 
+            _pollDevices = HardwarePolling.ForSensors(_bindings.Select(binding => binding.Sensor));
             Readings = _bindings.Select(binding => binding.Reading).ToArray();
         }
         catch
@@ -43,9 +45,8 @@ internal sealed class FanHardwareSource : IDisposable
 
     internal void ReadRpms(Span<float?> rpms)
     {
-        if (_bindings.Count == 0) return;
-        foreach (var hardware in _computer.Hardware)
-            UpdateTree(hardware);
+        foreach (var hardware in _pollDevices)
+            hardware.Update();
 
         for (var index = 0; index < _bindings.Count; index++)
             rpms[index] = _bindings[index].Sensor.Value;
@@ -109,13 +110,6 @@ internal sealed class FanHardwareSource : IDisposable
 
         foreach (var child in hardware.SubHardware)
             Discover(child);
-    }
-
-    private static void UpdateTree(IHardware hardware)
-    {
-        hardware.Update();
-        foreach (var child in hardware.SubHardware)
-            UpdateTree(child);
     }
 
     public void Dispose() => _computer.Close();

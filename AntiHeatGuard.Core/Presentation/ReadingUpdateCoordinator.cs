@@ -6,14 +6,14 @@ namespace SysTempControl;
 /// </summary>
 internal sealed class ReadingUpdateCoordinator : IDisposable
 {
-    private readonly IReadingSnapshotSource _sensors;
-    private readonly IReadingSnapshotSource _fans;
+    private readonly IReadingSnapshotSource? _sensors;
+    private readonly IReadingSnapshotSource? _fans;
     private readonly Action<Action> _enqueue;
     private readonly UiStallMonitor? _uiDiagnostics;
     private int _pending;
     private bool _started;
 
-    internal ReadingUpdateCoordinator(IReadingSnapshotSource sensors, IReadingSnapshotSource fans,
+    internal ReadingUpdateCoordinator(IReadingSnapshotSource? sensors, IReadingSnapshotSource? fans,
         Action<Action> enqueue, UiStallMonitor? uiDiagnostics = null)
     {
         _sensors = sensors;
@@ -27,8 +27,8 @@ internal sealed class ReadingUpdateCoordinator : IDisposable
     internal void Start()
     {
         if (_started) return;
-        _sensors.Changed += Schedule;
-        _fans.Changed += Schedule;
+        if (_sensors is not null) _sensors.Changed += Schedule;
+        if (_fans is not null) _fans.Changed += Schedule;
         _started = true;
     }
 
@@ -41,17 +41,18 @@ internal sealed class ReadingUpdateCoordinator : IDisposable
     private void ApplyPending()
     {
         Volatile.Write(ref _pending, 0);
+        if (!_started) return;
         bool changed;
-        using (_uiDiagnostics?.Measure("Sensors.ApplyLatest")) changed = _sensors.ApplyLatest();
-        using (_uiDiagnostics?.Measure("Fans.ApplyLatest")) changed |= _fans.ApplyLatest();
+        using (_uiDiagnostics?.Measure("Sensors.ApplyLatest")) changed = _sensors?.ApplyLatest() == true;
+        using (_uiDiagnostics?.Measure("Fans.ApplyLatest")) changed |= _fans?.ApplyLatest() == true;
         if (changed) ReadingsApplied?.Invoke();
     }
 
     public void Dispose()
     {
         if (!_started) return;
-        _sensors.Changed -= Schedule;
-        _fans.Changed -= Schedule;
+        if (_sensors is not null) _sensors.Changed -= Schedule;
+        if (_fans is not null) _fans.Changed -= Schedule;
         _started = false;
     }
 }

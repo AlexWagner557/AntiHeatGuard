@@ -3,92 +3,126 @@ using SysTempControl;
 
 namespace AntiHeatGuard.WinUI;
 
-/// <summary>Общий список для трея и настроек. Опрос работает только при включённом окне.</summary>
+/// <summary>Трею достаточно списка устройств. Текущие значения нужны виджету и открытой странице ресурсов.</summary>
 internal sealed class ResourceWidgetController(AppSettings settings, ISettingsStore store,
     UiStallMonitor diagnostics, DispatcherQueue dispatcher, Action<string> log)
 {
     private ResourceMonitor? _monitor;
     private WidgetLifecycleController? _window;
+    private Task _discovery = Task.CompletedTask;
     private Task _stopping = Task.CompletedTask;
+    private bool _settingsVisible;
+    private bool _enabled;
+    private bool _closed;
 
     internal event Action? CloseRequested;
     internal event Action? RowsChanged;
     internal ResourceReading[] Rows { get; private set; } = [];
-
-    private bool _discovering;
     internal bool DiscoveryFailed { get; private set; }
 
-    internal void Configure()
+    private bool NeedsSamples => settings.ResourcesEnabled && (_settingsVisible || Rows.Any(row => row.Enabled));
+
+    internal void SetSettingsVisible(bool visible)
     {
+        if (_closed || _settingsVisible == visible) return;
+        _settingsVisible = visible;
+        Configure();
+    }
+
+    internal void Configure(bool restorePosition = false)
+    {
+        if (_closed) return;
         settings.ApplyToResources(Rows);
-        if (!settings.ResourcesEnabled)
-        {
-            Stop();
-            if (Rows.Length == 0 && !_discovering) _ = DiscoverAsync();
-            return;
-        }
+        var justEnabled = !_enabled && settings.ResourcesEnabled;
+        _enabled = settings.ResourcesEnabled;
+
         if (_monitor is not null)
         {
-            _window?.ApplySettings();
+            if (NeedsSamples) UpdateWindow(restorePosition);
+            else StopMonitoring();
             return;
         }
-        DiscoveryFailed = false;
-        _monitor = new ResourceMonitor(log);
-        _monitor.Changed += OnChanged;
-        _monitor.Start();
+
+        // Повторное включение также обновляет список недавно подключённых устройств.
+        if (_discovery.IsCompleted && (Rows.Length == 0 || justEnabled || NeedsSamples))
+            _discovery = DiscoverAsync();
     }
 
     private async Task DiscoverAsync()
     {
-        _discovering = true;
         DiscoveryFailed = false;
+        ResourceSource source;
         try
         {
-            var rows = await Task.Run(() =>
-            {
-                using var source = new ResourceSource(log);
-                return source.Rows;
-            });
-            if (_monitor is not null || Rows.Length > 0) return;
-            Rows = rows;
-            settings.ApplyToResources(rows);
+            // Следующий сеанс не открывает PDH и CIM, пока предыдущий освобождает счётчики.
+            await _stopping;
+            if (_closed) return;
+            source = await Task.Run(() => new ResourceSource(log));
         }
         catch (Exception error)
         {
-            if (_monitor is not null || Rows.Length > 0) return;
+            if (_closed) return;
             DiscoveryFailed = true;
             log($"Ресурсы: {error.Message}");
+            RowsChanged?.Invoke();
+            return;
         }
-        finally { _discovering = false; }
+
+        if (_closed)
+        {
+            await Task.Run(source.Dispose);
+            return;
+        }
+
+        // За время обнаружения пользователь мог скрыть окно или изменить выбор в трее.
+        Rows = source.Rows;
+        settings.ApplyToResources(Rows);
+        if (NeedsSamples)
+        {
+            _monitor = new ResourceMonitor(source, log);
+            _monitor.Changed += OnChanged;
+            _monitor.Start();
+            UpdateWindow();
+        }
+        else _stopping = Task.Run(source.Dispose);
         RowsChanged?.Invoke();
     }
 
-    private void OnChanged() => dispatcher.TryEnqueue(DispatcherQueuePriority.Low, Apply);
-
-    private void Apply()
+    private void UpdateWindow(bool restorePosition = false)
     {
-        if (_monitor is null) return;
-        _monitor.ApplyLatest();
-        if (_window is not null || _monitor.Rows.Length == 0) return;
-        Rows = _monitor.Rows;
-        settings.ApplyToResources(Rows);
+        if (_window is not null)
+        {
+            _window.ApplySettings(restorePosition);
+            return;
+        }
+        if (!Rows.Any(row => row.Enabled)) return;
         _window = new WidgetLifecycleController(settings, Rows, store, diagnostics, resources: true);
         _window.CloseRequested += () => CloseRequested?.Invoke();
         _window.SetMode("Widget");
-        RowsChanged?.Invoke();
+    }
+
+    private void OnChanged(ResourceMonitor sender) => dispatcher.TryEnqueue(DispatcherQueuePriority.Low, () =>
+    {
+        if (_monitor == sender) sender.ApplyLatest();
+    });
+
+    private void StopMonitoring()
+    {
+        var monitor = _monitor;
+        if (monitor is null) return;
+        _monitor = null;
+        monitor.Changed -= OnChanged;
+        _stopping = monitor.StopAsync();
+        _window?.CloseForExit();
+        _window = null;
+        foreach (var row in Rows) row.Apply(default);
     }
 
     internal void Stop()
     {
-        if (_monitor is null) return;
-        _window?.CloseForExit();
-        foreach (var row in Rows) row.Apply(default);
-        _window = null;
-        _monitor.Changed -= OnChanged;
-        var stopping = _monitor.StopAsync();
-        _stopping = _stopping.IsCompleted ? stopping : Task.WhenAll(_stopping, stopping);
-        _monitor = null;
+        _closed = true;
+        StopMonitoring();
     }
 
-    internal Task Stopped => _stopping;
+    internal Task Stopped => Task.WhenAll(_discovery, _stopping);
 }

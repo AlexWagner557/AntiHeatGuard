@@ -9,9 +9,26 @@ public sealed partial class SettingsView
     private WidgetItems? _temperatures;
     private WidgetItems? _resources;
 
+    // Скрытая вкладка не должна форматировать значения и удерживать строки прежнего источника.
+    private void DetachLiveItems()
+    {
+        if (_currentPage == TemperaturePage)
+        {
+            TemperatureItems.ItemsSource = null;
+            _temperatures = null;
+        }
+        else if (_currentPage == ResourcesPage)
+        {
+            _app.ResourceWidget.RowsChanged -= LoadResourceItems;
+            ResourceLoading.IsActive = false;
+            ResourceItems.ItemsSource = null;
+            _resources = null;
+        }
+    }
+
     private void LoadTemperatureItems()
     {
-        var rows = _app.Sensors.Readings.Cast<IDisplayRow>().Concat(_app.Fans.Readings);
+        var rows = _app.Hardware.Readings.Cast<IDisplayRow>().Concat(_app.Hardware.FanReadings);
         _temperatures = new WidgetItems(rows, _app.Settings.TemperatureOrder);
         TemperatureItems.ItemsSource = _temperatures.Items;
     }

@@ -9,17 +9,19 @@ namespace SysTempControl;
 internal sealed class MsiFanSource
 {
     private const int MaxFans = 4;
+    private readonly MsiAcpiWmi _wmi;
 
     private readonly (FanReading Reading, int FanNumber)[] _bindings;
 
     internal IReadOnlyList<FanReading> Readings { get; }
 
-    internal MsiFanSource(Action<string>? log, string nameTemplate = "Вентилятор {0}")
+    internal MsiFanSource(MsiAcpiWmi wmi, Action<string>? log, string nameTemplate = "Вентилятор {0}")
     {
+        _wmi = wmi;
         var bindings = new List<(FanReading, int)>();
         for (var fan = 1; fan <= MaxFans; fan++)
         {
-            var table = MsiAcpiWmi.Invoke("Get_Fan", MsiAcpiWmi.Request((byte)fan), out var error);
+            var table = _wmi.Invoke("Get_Fan", MsiAcpiWmi.Request((byte)fan), out var error);
             if (table is null)
             {
                 log?.Invoke($"MSI WMI: Get_Fan({fan}): {error}");
@@ -45,7 +47,7 @@ internal sealed class MsiFanSource
     internal void ReadRpms(Span<float?> rpms)
     {
         if (_bindings.Length == 0) return;
-        var tacho = MsiAcpiWmi.Invoke("Get_Fan", MsiAcpiWmi.Request(0), out _);
+        var tacho = _wmi.Invoke("Get_Fan", MsiAcpiWmi.Request(0), out _);
         for (var index = 0; index < _bindings.Length; index++)
         {
             rpms[index] = tacho is null

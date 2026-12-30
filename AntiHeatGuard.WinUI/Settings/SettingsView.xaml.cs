@@ -9,6 +9,7 @@ namespace AntiHeatGuard.WinUI;
 /// <summary>Навигация и загрузка разделов настроек при первом открытии.</summary>
 public sealed partial class SettingsView : UserControl
 {
+    private static readonly Version CurrentVersion = typeof(SettingsView).Assembly.GetName().Version!;
     private readonly App _app;
     private readonly SettingsPagesViewModel _pages;
     private IntPtr WindowHandle => Microsoft.UI.Win32Interop.GetWindowFromWindowId(XamlRoot.ContentIslandEnvironment.AppWindowId);
@@ -35,13 +36,15 @@ public sealed partial class SettingsView : UserControl
     internal void OnWindowClosed()
     {
         _closed = true;
-        _app.ResourceWidget.RowsChanged -= LoadResourceItems;
+        DetachLiveItems();
+        _app.ResourceWidget.SetSettingsVisible(false);
         CloseSidePanel();
     }
 
     private void OnSettingsLoaded(object sender, RoutedEventArgs args)
     {
         RootGrid.Loaded -= OnSettingsLoaded;
+        ShowIssues();
         _ = LoadLanguagesAsync();
         _ = LoadAutostartAsync();
     }
@@ -61,14 +64,48 @@ public sealed partial class SettingsView : UserControl
             .FirstOrDefault(item => Equals(item.Tag, _app.Settings.Language));
     }
 
+    internal void ShowIssues()
+    {
+        if (_closed) return;
+        RecoveryNotice.IsOpen = _app.ReadError is not null;
+        RecoveryNotice.Message = Loc.T("settings.recovery", _app.ReadError ?? "");
+        HardwareNotice.IsOpen = _app.HardwareError is not null;
+        HardwareNotice.Message = Loc.T("hardware.failed", _app.HardwareError ?? "");
+    }
+
+    private async void RetryHardware_Click(object sender, RoutedEventArgs e)
+    {
+        RetryHardware.IsEnabled = false;
+        try { await _app.RetryHardwareAsync(); }
+        finally
+        {
+            if (!_closed)
+            {
+                RetryHardware.IsEnabled = true;
+                ShowIssues();
+            }
+        }
+    }
+
+    internal void ReloadHardware()
+    {
+        if (_currentPage == TemperaturePage) LoadTemperatureItems();
+        if (HardwarePage is not null) LoadHardware();
+        RefreshFanModes();
+        if (ProfilesPage is not null) LoadGroups();
+        ReloadPower();
+    }
+
+    internal void ReloadPower() => _pages.Power.Load(_app.Settings);
+
     internal void ReloadWidgetSettings() => _pages.Widget.Load(_app.Settings);
 
     private void ReloadSettings()
     {
         _loading = true;
         _pages.Load(_app.Settings);
-        if (TemperaturePage is not null) LoadTemperatureItems();
-        if (ResourcesPage is not null) LoadResourceItems();
+        if (_currentPage == TemperaturePage) LoadTemperatureItems();
+        if (_currentPage == ResourcesPage) LoadResourceItems();
         SelectLanguage();
         if (FansPage is not null) LoadFanModes();
         if (ProfilesPage is not null) LoadGroups();
@@ -86,29 +123,24 @@ public sealed partial class SettingsView : UserControl
     internal void OnLanguageChanged()
     {
         CloseSidePanel();
+        ShowIssues();
         if (AboutPage is not null) UpdateVersion();
-        if (TemperaturePage is not null) LoadTemperatureItems();
-        if (ResourcesPage is not null) LoadResourceItems();
-        RefreshFanModes();
-        if (ProfilesPage is not null) LoadGroups();
-        if (SchedulesPage is not null)
-        {
-            LoadSchedules();
-            ScheduleStatus.Text = "";
-        }
+        ReloadSettings();
+        if (SchedulesPage is not null) ScheduleStatus.Text = "";
         if (HardwarePage is not null) LoadHardware();
     }
 
     private void UpdateVersion() =>
-        VersionText.Text = Loc.T("about.version", System.Diagnostics.FileVersionInfo.GetVersionInfo(GetType().Assembly.Location).ProductVersion?.Split('+')[0] ?? "3.2.1");
+        VersionText.Text = Loc.T("about.version", System.Diagnostics.FileVersionInfo.GetVersionInfo(GetType().Assembly.Location).ProductVersion?.Split('+')[0] ?? CurrentVersion.ToString(3));
 
     private void LoadHardware() =>
         HardwarePage.DataContext = new HardwareViewModel(
-            _app.Sensors.Devices, _app.Sensors.Readings, _app.Fans.Readings, Loc.Current);
+            _app.Hardware.Sensors?.Devices ?? [], _app.Hardware.Readings, _app.Hardware.FanReadings, Loc.Current);
 
     private void LoadFanModes()
     {
         var settings = _app.Settings;
+        FanModeCombo.IsEnabled = EditProfilesButton.IsEnabled = _app.Hardware.Cooling is not null;
         var modeChoices = settings.Profiles
             .Select(profile => new ModeChoice(profile.Name, Loc.ModeName(profile.Name))).ToList();
         FanModeCombo.ItemsSource = modeChoices;
@@ -141,6 +173,7 @@ public sealed partial class SettingsView : UserControl
 
     private void LoadGroups()
     {
+        EditGroupsButton.IsEnabled = _app.Hardware.Cooling is not null;
         var labels = _app.Settings.ProfileGroups
             .Select(group => $"{group.Name} → {Loc.ModeName(group.ProfileName)}").ToArray();
         GroupsItems.ItemsSource = labels;
@@ -165,11 +198,17 @@ public sealed partial class SettingsView : UserControl
     {
         // x:Load откладывает создание раздела до первого обращения по имени.
         if (FindName(tag + "Page") is not FrameworkElement page || page == _currentPage) return;
-        if (_initializedPages.Add(tag)) InitializePage(tag);
-        else if (tag == "Resources" && _app.ResourceWidget.DiscoveryFailed)
-            _app.ResourceWidget.Configure();
+        DetachLiveItems();
         _currentPage.Visibility = Visibility.Collapsed;
         _currentPage = page;
+        if (_initializedPages.Add(tag)) InitializePage(tag);
+        _app.ResourceWidget.SetSettingsVisible(tag == "Resources");
+        if (tag == "Temperature") LoadTemperatureItems();
+        if (tag == "Resources")
+        {
+            _app.ResourceWidget.RowsChanged += LoadResourceItems;
+            LoadResourceItems();
+        }
         page.Visibility = Visibility.Visible;
         ContentScroll.ChangeView(null, 0, null, true);
     }
@@ -180,13 +219,9 @@ public sealed partial class SettingsView : UserControl
         {
             case "Temperature":
                 TemperaturePage.DataContext = _pages.Widget;
-                LoadTemperatureItems();
                 break;
             case "Resources":
                 ResourcesPage.DataContext = _pages.Widget;
-                _app.ResourceWidget.RowsChanged += LoadResourceItems;
-                if (_app.ResourceWidget.DiscoveryFailed) _app.ResourceWidget.Configure();
-                LoadResourceItems();
                 break;
             case "Fans":
                 RefreshFanModes();
@@ -243,7 +278,8 @@ public sealed partial class SettingsView : UserControl
         AutostartToggle.IsEnabled = false;
         try
         {
-            await _app.WaitForSchedulesAsync();
+            await _app.Configuration.WaitForIdleAsync();
+            if (_closed) return null;
             var enabled = await Autostart.IsEnabledAsync();
             if (!_closed)
             {
@@ -272,10 +308,13 @@ public sealed partial class SettingsView : UserControl
         if (_loading) return;
         var desired = AutostartToggle.IsOn;
         AutostartToggle.IsEnabled = false;
-        var error = await Autostart.SetAsync(desired);
+        var error = await _app.Configuration.SetAutostartAsync(desired);
         if (_closed) return;
         var check = await LoadAutostartAsync();
-        if (!_closed && (error ?? check) is { } message) await ShowMessage(Loc.T("menu.autostart"), message);
+        if (_closed) return;
+        error ??= check;
+        if (AutostartToggle.IsOn != desired) error ??= Loc.T("settings.autostartFailed");
+        if (error is not null) await ShowMessage(Loc.T("menu.autostart"), error);
     }
 
     private void FanModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -350,20 +389,36 @@ public sealed partial class SettingsView : UserControl
         var panel = new SchedulesPanel(_app.Settings.Schedules.Programs, WindowHandle, CloseSidePanel);
         panel.Saved += async programs =>
         {
-            var error = await _app.UpdateSchedulesAsync(programs);
-            LoadSchedules();
             CloseSidePanel();
-            if (error is not null) await ShowMessage(Loc.T("ui.scheduler"), error);
+            await ApplyScheduleChangesAsync(programs);
         };
         ShowSidePanel(panel);
     }
 
-    private async Task ApplyScheduleChangesAsync()
+    private void EnableScheduleEditors(bool enabled)
     {
+        DailyShutdownToggle.IsEnabled = DailyShutdownTime.IsEnabled = enabled;
+        EditSchedulesButton.IsEnabled = ClearSchedulesButton.IsEnabled = enabled;
+    }
+
+    private async Task ApplyScheduleChangesAsync(IReadOnlyList<ScheduledProgram>? programs = null)
+    {
+        EnableScheduleEditors(false);
         ScheduleStatus.Text = Loc.T("schedules.applying");
-        var error = await _app.ApplySchedulesAsync();
-        ScheduleStatus.Text = error ?? Loc.T("schedules.synced");
-        if (error is not null) await ShowMessage(Loc.T("ui.scheduler"), error);
+        try
+        {
+            var error = programs is null
+                ? await _app.ApplySchedulesAsync() : await _app.UpdateSchedulesAsync(programs);
+            if (_closed) return;
+            if (programs is not null) LoadSchedules();
+            ScheduleStatus.Text = error ?? Loc.T("schedules.synced");
+            if (error is not null && _currentPage == SchedulesPage)
+                await ShowMessage(Loc.T("ui.scheduler"), error);
+        }
+        finally
+        {
+            if (!_closed) EnableScheduleEditors(true);
+        }
     }
 
     private async void ClearSchedules_Click(object sender, RoutedEventArgs e)
@@ -410,25 +465,40 @@ public sealed partial class SettingsView : UserControl
         try
         {
             var path = NativeFileDialog.OpenJson(WindowHandle);
-            if (path is null) return;
-            await _app.ImportSettings(path);
-            ReloadSettings();
-            await ShowMessage(Loc.T("ui.import"), Loc.T("import.success"));
+            if (path is not null) await ReplaceSettingsAsync(path);
         }
         catch (Exception error)
         {
-            await ShowMessage(Loc.T("ui.import"), error.Message);
+            if (!_closed) await ShowMessage(Loc.T("ui.import"), error.Message);
         }
     }
 
     private async void Reset_Click(object sender, RoutedEventArgs e)
     {
-        if (!await ConfirmAsync(Loc.T("reset.title"), Loc.T("reset.message"),
-                Loc.T("ui.reset"), Loc.T("common.cancel"))) return;
-        await _app.ResetSettings();
-        await Autostart.SetAsync(true);
-        ReloadSettings();
-        ShowAutostartState(true);
+        if (await ConfirmAsync(Loc.T("reset.title"), Loc.T("reset.message"),
+                Loc.T("ui.reset"), Loc.T("common.cancel")))
+            await ReplaceSettingsAsync(null);
+    }
+
+    private async Task ReplaceSettingsAsync(string? path)
+    {
+        SettingsNavigation.IsEnabled = false;
+        try
+        {
+            var error = path is null ? await _app.ResetSettings() : await _app.ImportSettings(path);
+            if (_closed) return;
+            var startupError = await LoadAutostartAsync();
+            if (_closed) return;
+            error ??= startupError;
+            if (error is not null)
+                await ShowMessage(Loc.T(path is null ? "ui.reset" : "ui.import"), Loc.T("settings.partial", error));
+            else if (path is not null)
+                await ShowMessage(Loc.T("ui.import"), Loc.T("import.success"));
+        }
+        finally
+        {
+            if (!_closed) SettingsNavigation.IsEnabled = true;
+        }
     }
 
     private async void CheckUpdates_Click(object sender, RoutedEventArgs e)
@@ -439,8 +509,8 @@ public sealed partial class SettingsView : UserControl
         try
         {
             var release = await _app.CheckForUpdatesAsync();
-            var current = GetType().Assembly.GetName().Version ?? new Version(3, 2, 1);
-            UpdateStatus.Text = UpdateService.IsNewer(release.Version, current)
+            if (_closed) return;
+            UpdateStatus.Text = UpdateService.IsNewer(release.Version, CurrentVersion)
                 ? Loc.T("updates.available", release.Version.ToString(3))
                 : Loc.T("updates.none", release.Tag);
             UpdateLink.NavigateUri = new Uri(release.Url);
@@ -448,11 +518,11 @@ public sealed partial class SettingsView : UserControl
         }
         catch (Exception error)
         {
-            UpdateStatus.Text = Loc.T("updates.failed", error.Message);
+            if (!_closed) UpdateStatus.Text = Loc.T("updates.failed", error.Message);
         }
         finally
         {
-            CheckUpdatesButton.IsEnabled = true;
+            if (!_closed) CheckUpdatesButton.IsEnabled = true;
         }
     }
 
@@ -462,6 +532,7 @@ public sealed partial class SettingsView : UserControl
     private Task<bool> ConfirmAsync(string title, string message,
         string? primaryText, string closeText)
     {
+        if (_closed) return Task.FromResult(false);
         CloseSidePanel();
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         _panelCompletion = completion;

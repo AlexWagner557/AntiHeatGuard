@@ -120,8 +120,11 @@ internal sealed class FanProbe
         }
     }
 
-    private byte[]? Invoke(string method, byte subFunction, out string error) =>
-        MsiAcpiWmi.Invoke(method, MsiAcpiWmi.Request(subFunction), out error);
+    private static byte[]? Invoke(string method, byte subFunction, out string error)
+    {
+        using var wmi = new MsiAcpiWmi();
+        return wmi.Invoke(method, MsiAcpiWmi.Request(subFunction), out error);
+    }
 
     private static string Hex(byte[] bytes) =>
         string.Join(" ", bytes.Take(16).Select(value => value.ToString("X2")));

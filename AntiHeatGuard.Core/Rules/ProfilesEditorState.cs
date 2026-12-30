@@ -35,18 +35,20 @@ internal sealed class ProfilesEditorState
 
     internal List<CoolingProfile> Complete()
     {
-        foreach (var profile in Items)
-        {
-            if (profile.FullSpeedTemp <= profile.EnterTemp) profile.FullSpeedTemp = profile.EnterTemp + 5;
-            if (profile.MinPercent < profile.BaselinePercent) profile.MinPercent = profile.BaselinePercent;
-            if (profile.MaxPercent < profile.MinPercent) profile.MaxPercent = profile.MinPercent;
-            profile.DropConfirmSeconds = Math.Clamp(profile.DropConfirmSeconds, 0, 120);
-            profile.RampUpSeconds = Math.Clamp(profile.RampUpSeconds, 0, 600);
-            profile.RampDownSeconds = Math.Clamp(profile.RampDownSeconds, 0, 600);
-            profile.EasingCurve = EasingFunctions.Normalize(profile.EasingCurve);
-        }
+        foreach (var profile in Items) Normalize(profile);
         ProfileLibrary.NormalizeNames(Items);
         return Items.Select(Clone).ToList();
+    }
+
+    internal static void Normalize(CoolingProfile profile)
+    {
+        if (profile.FullSpeedTemp <= profile.EnterTemp) profile.FullSpeedTemp = profile.EnterTemp + 5;
+        if (profile.MinPercent < profile.BaselinePercent) profile.MinPercent = profile.BaselinePercent;
+        if (profile.MaxPercent < profile.MinPercent) profile.MaxPercent = profile.MinPercent;
+        profile.DropConfirmSeconds = Math.Clamp(profile.DropConfirmSeconds, 0, 120);
+        profile.RampUpSeconds = Math.Clamp(profile.RampUpSeconds, 0, 600);
+        profile.RampDownSeconds = Math.Clamp(profile.RampDownSeconds, 0, 600);
+        profile.EasingCurve = EasingFunctions.Normalize(profile.EasingCurve);
     }
 
     internal static CoolingProfile Clone(CoolingProfile source) => new()

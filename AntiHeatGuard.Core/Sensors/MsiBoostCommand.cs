@@ -14,22 +14,22 @@ internal static class MsiBoostCommand
     }
 
     // MSI Center, UserScenario.IsCoolerBoost. Этот флаг независим от кривых Set_AP.
-    internal static byte Read()
+    internal static byte Read(MsiAcpiWmi wmi)
     {
-        var data = Invoke("Get_Thermal", MsiAcpiWmi.Request(3));
+        var data = Invoke(wmi, "Get_Thermal", MsiAcpiWmi.Request(3));
         return data[1];
     }
 
-    internal static void Write(byte flags)
+    internal static void Write(MsiAcpiWmi wmi, byte flags)
     {
         var request = MsiAcpiWmi.Request(0x98);
         request[1] = flags;
-        Invoke("Set_Data", request);
+        Invoke(wmi, "Set_Data", request);
     }
 
-    private static byte[] Invoke(string method, byte[] request)
+    private static byte[] Invoke(MsiAcpiWmi wmi, string method, byte[] request)
     {
-        var data = MsiAcpiWmi.Invoke(method, request, out var error);
+        var data = wmi.Invoke(method, request, out var error);
         if (data is null) throw new InvalidOperationException(error);
         if (data is not { Length: MsiAcpiWmi.PackageSize } || data[0] != 1)
             throw new InvalidOperationException($"{method} — неверный ответ MSI.");

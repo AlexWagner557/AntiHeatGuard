@@ -45,7 +45,7 @@ internal static class TrayIconRenderer
 
     internal static RenderedIcon Create(string label, Color color)
     {
-        var bitmap = new Bitmap(Size, Size);
+        using var bitmap = new Bitmap(Size, Size);
         using (var graphics = Graphics.FromImage(bitmap))
         {
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
@@ -70,7 +70,7 @@ internal static class TrayIconRenderer
     /// <summary>Статичная иконка-градусник для режима с видимым виджетом.</summary>
     internal static RenderedIcon CreateThermometer()
     {
-        var bitmap = new Bitmap(Size, Size);
+        using var bitmap = new Bitmap(Size, Size);
         using (var graphics = Graphics.FromImage(bitmap))
         {
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
@@ -112,8 +112,12 @@ internal sealed class RenderedIcon : IDisposable
     internal RenderedIcon(Bitmap bitmap)
     {
         _handle = bitmap.GetHicon();
-        Icon = Icon.FromHandle(_handle);
-        bitmap.Dispose();
+        try { Icon = Icon.FromHandle(_handle); }
+        catch
+        {
+            DestroyIcon(_handle);
+            throw;
+        }
     }
 
     internal Icon Icon { get; }

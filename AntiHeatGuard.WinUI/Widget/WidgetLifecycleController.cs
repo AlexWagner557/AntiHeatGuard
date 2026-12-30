@@ -37,10 +37,16 @@ internal sealed class WidgetLifecycleController
     {
         using var scope = _uiDiagnostics.Measure("Widget.ReplaceSources");
         _sources = sensors.Cast<IDisplayRow>().Concat(fans).ToArray();
-        _widget?.ReplaceSources(_sources);
+        if (_widget?.ShowRequested == true) _widget.ReplaceSources(_sources);
     }
 
-    internal void ApplySettings() => _widget?.ApplySettings(_settings);
+    internal void ApplySettings(bool restorePosition = false)
+    {
+        if (_widget is null) return;
+        // Не корректируем координаты импортированного скрытого окна под текущий экран.
+        if (restorePosition && !_resources && _settings.Mode == "Tray") _widget.HideWidget();
+        _widget.ApplySettings(_settings, restorePosition);
+    }
 
     internal void CloseForExit() => _widget?.CloseForExit();
 
@@ -55,6 +61,7 @@ internal sealed class WidgetLifecycleController
             _widget.Closed += (_, _) => _widget = null;
             _widget.ApplySettings(_settings);
         }
+        else if (!_widget.ShowRequested) _widget.ReplaceSources(_sources);
         _widget.ShowWidget();
     }
 

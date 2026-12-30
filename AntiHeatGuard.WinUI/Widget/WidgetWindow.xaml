@@ -113,7 +113,6 @@
     </Grid.Resources>
 
         <ItemsControl x:Name="VerticalItems"
-                      ItemsSource="{Binding Rows, Mode=OneWay}"
                       ItemTemplate="{StaticResource ReadingTemplate}"
                       Visibility="{Binding IsVertical, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
             <ItemsControl.ItemsPanel>

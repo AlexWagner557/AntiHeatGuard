@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Threading.Channels;
 
 namespace SysTempControl;
@@ -37,8 +36,8 @@ internal sealed class GroupProfileMonitor : IGroupProfileMonitor
     internal GroupProfileMonitor(Action<string> log, Func<ISet<string>>? processNames = null)
     {
         _log = log;
-        _processNames = processNames ?? RunningProcessNames;
-        _worker = RunAsync();
+        _processNames = processNames ?? RunningPrograms.Names;
+        _worker = Task.Run(RunAsync);
     }
 
     /// <summary>Срабатывает, когда совпадение сменилось (появилось, изменилось или пропало).</summary>
@@ -55,13 +54,34 @@ internal sealed class GroupProfileMonitor : IGroupProfileMonitor
 
     public void Configure(IReadOnlyList<ProfileGroup> groups)
     {
-        var snapshot = groups.Select(GroupsEditorState.Clone).ToArray();
-        lock (_gate) _groups = snapshot;
+        var snapshot = groups.Where(group => group.Programs is { Count: > 0 } && !string.IsNullOrEmpty(group.ProfileName))
+            .Select(GroupsEditorState.Clone).ToArray();
+        lock (_gate)
+        {
+            _groups = snapshot;
+            if (_timer is not null) UpdateTimer();
+        }
         RequestEvaluation();
     }
 
-    public void StartPolling(int intervalMs) =>
-        _timer = new System.Threading.Timer(_ => RequestEvaluation(), null, intervalMs, intervalMs);
+    private int _intervalMs;
+
+    public void StartPolling(int intervalMs)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(intervalMs);
+        lock (_gate)
+        {
+            _intervalMs = intervalMs;
+            _timer ??= new Timer(_ => RequestEvaluation());
+            UpdateTimer();
+        }
+    }
+
+    private void UpdateTimer()
+    {
+        var period = _groups.Count == 0 ? Timeout.Infinite : _intervalMs;
+        _timer!.Change(period, period);
+    }
 
     /// <summary>Прекращает новые запросы и ждёт завершения уже начатого сканирования.</summary>
     public Task StopAsync()
@@ -80,8 +100,6 @@ internal sealed class GroupProfileMonitor : IGroupProfileMonitor
 
     private async Task RunAsync()
     {
-        // Даже первый запрос не выполняет сканирование процессов на потоке вызывающего.
-        await Task.Yield();
         await foreach (var _ in _requests.Reader.ReadAllAsync().ConfigureAwait(false))
             Evaluate();
     }
@@ -140,17 +158,5 @@ internal sealed class GroupProfileMonitor : IGroupProfileMonitor
         if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
             name = name[..^4];
         return name.Length > 0 && processes.Contains(name);
-    }
-
-    private static HashSet<string> RunningProcessNames()
-    {
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var process in Process.GetProcesses())
-        {
-            try { names.Add(process.ProcessName); }
-            catch (InvalidOperationException) { }
-            process.Dispose();
-        }
-        return names;
     }
 }

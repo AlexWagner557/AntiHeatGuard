@@ -20,6 +20,7 @@ internal sealed class HardwareTemperatureSource : IDisposable
     };
 
     private readonly List<(SensorReading Reading, ISensor Sensor)> _bindings = [];
+    private readonly IHardware[] _pollDevices;
 
     internal IReadOnlyList<SensorReading> Readings { get; }
     internal IReadOnlyList<HardwareDevice> Devices { get; }
@@ -32,11 +33,12 @@ internal sealed class HardwareTemperatureSource : IDisposable
             var devices = new List<HardwareDevice>();
             foreach (var hardware in _computer.Hardware)
             {
-                UpdateTree(hardware);
+                HardwarePolling.InitializeTree(hardware);
                 Discover(hardware);
                 DiscoverDevices(hardware, devices);
             }
 
+            _pollDevices = HardwarePolling.ForSensors(_bindings.Select(binding => binding.Sensor));
             Readings = _bindings.Select(binding => binding.Reading).ToArray();
             Devices = devices.Distinct().ToArray();
         }
@@ -49,8 +51,7 @@ internal sealed class HardwareTemperatureSource : IDisposable
 
     internal void ReadTemperatures(Span<float?> temperatures)
     {
-        if (_bindings.Count == 0) return;
-        foreach (var hardware in _computer.Hardware)
+        foreach (var hardware in _pollDevices)
             hardware.Update();
 
         for (var index = 0; index < _bindings.Count; index++)
@@ -148,12 +149,35 @@ internal sealed class HardwareTemperatureSource : IDisposable
 
     private void Bind(ISensor sensor, SensorReading reading) => _bindings.Add((reading, sensor));
 
-    private static void UpdateTree(IHardware hardware)
+    public void Dispose() => _computer.Close();
+}
+
+/// <summary>Инициализация LibreHardwareMonitor и порядок обновления реально используемых устройств.</summary>
+internal static class HardwarePolling
+{
+    internal static void InitializeTree(IHardware hardware)
     {
+        // Некоторые сенсоры активируются только при очередном Update. Из LHM нужен только Value.
+        hardware.SensorAdded += DisableHistory;
         hardware.Update();
-        foreach (var child in hardware.SubHardware)
-            UpdateTree(child);
+        foreach (var sensor in hardware.Sensors) DisableHistory(sensor);
+        foreach (var child in hardware.SubHardware) InitializeTree(child);
     }
 
-    public void Dispose() => _computer.Close();
+    private static void DisableHistory(ISensor sensor) => sensor.ValuesTimeWindow = TimeSpan.Zero;
+
+    internal static IHardware[] ForSensors(IEnumerable<ISensor> sensors)
+    {
+        var devices = new List<IHardware>();
+        foreach (var sensor in sensors) Include(sensor.Hardware);
+        return devices.ToArray();
+
+        // Родитель обновляется до дочернего устройства, даже если собственных показаний у него нет.
+        void Include(IHardware device)
+        {
+            if (devices.Contains(device)) return;
+            if (device.Parent is { } parent) Include(parent);
+            devices.Add(device);
+        }
+    }
 }

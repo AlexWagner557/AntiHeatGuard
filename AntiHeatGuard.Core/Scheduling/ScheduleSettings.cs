@@ -10,6 +10,27 @@ public sealed class ScheduleSettings
     /// <summary>Имена ранее созданных задач: позволяет удалить задания, убранные из списка.</summary>
     public List<string> ManagedProgramTasks { get; set; } = [];
 
+    internal ScheduleSettings Snapshot() => new()
+    {
+        DailyShutdownEnabled = DailyShutdownEnabled,
+        DailyShutdownTime = DailyShutdownTime,
+        Programs = Programs.Select(program => program.Clone()).ToList(),
+        ManagedProgramTasks = [.. ManagedProgramTasks]
+    };
+
+    // Список хранит и те задания, создание или обновление которых Windows не успела подтвердить.
+    internal void TrackPrograms() => ManagedProgramTasks = KnownTasks().ToList();
+
+    private IEnumerable<string> KnownTasks() =>
+        ManagedProgramTasks.Where(ScheduleIdentity.IsManagedProgramTask)
+            .Union(Programs.Select(program => ScheduleIdentity.ProgramTask(program.Id)), StringComparer.OrdinalIgnoreCase);
+
+    internal void MergeManagedFrom(ScheduleSettings previous)
+    {
+        ManagedProgramTasks = ManagedProgramTasks.Where(ScheduleIdentity.IsManagedProgramTask)
+            .Union(previous.KnownTasks(), StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
     internal void DisableAll()
     {
         DailyShutdownEnabled = false;

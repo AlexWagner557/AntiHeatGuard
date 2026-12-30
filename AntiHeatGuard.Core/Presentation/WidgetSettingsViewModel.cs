@@ -73,19 +73,12 @@ public sealed class WidgetSettingsViewModel : ObservableObject
         }
     }
 
-    private static string StyleName(string style) => style switch
-    {
-        "CompactH" => "CompactHorizontal",
-        "CompactV" => "CompactVertical",
-        _ => style
-    };
-
     internal void Load(AppSettings settings)
     {
         _loading = true;
         DisplayMode = settings.Mode;
-        WidgetStyle = StyleName(settings.WidgetStyle);
-        ResourcesStyle = StyleName(settings.ResourcesStyle);
+        WidgetStyle = WidgetViewModel.ParseLayout(settings.WidgetStyle).ToString();
+        ResourcesStyle = WidgetViewModel.ParseLayout(settings.ResourcesStyle).ToString();
         ResourcesEnabled = settings.ResourcesEnabled;
         TopMost = settings.WidgetTopMost;
         Shadow = settings.WidgetShadow;

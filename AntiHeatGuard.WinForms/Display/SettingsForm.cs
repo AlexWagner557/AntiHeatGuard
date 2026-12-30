@@ -16,6 +16,7 @@ internal sealed class SettingsForm : Form
     private readonly string _appliedMode;
     private readonly TrayMenuCommands _commands;
     private readonly Action<string> _log;
+    private readonly SettingsCoordinator? _configuration;
     private readonly List<Control> _pages = [];
     private readonly List<Button> _tabs = [];
     private readonly Panel _content = new() { Dock = DockStyle.Fill, Padding = new Padding(10), AutoScroll = true };
@@ -39,6 +40,10 @@ internal sealed class SettingsForm : Form
     private NumericUpDown _awakeMinutes = null!;
     private CheckBox _overheatOn = null!;
     private NumericUpDown _overTemp = null!, _overMinutes = null!;
+    private DateTime? _shownShutdownAt;
+    private decimal? _shownShutdownMinutes;
+    private (string? Mode, DateTime? Until) _shownAwake;
+    private (bool Enabled, float Threshold, int Seconds)? _shownOverheat;
 
     // Общие
     private CheckBox _autostart = null!;
@@ -55,7 +60,8 @@ internal sealed class SettingsForm : Form
 
     internal SettingsForm(Strings strings, AppSettings settings,
         IReadOnlyList<SensorReading> readings, IReadOnlyList<FanReading> fans,
-        DisplayMode mode, string appliedMode, TrayMenuCommands commands, Action<string> log)
+        DisplayMode mode, string appliedMode, TrayMenuCommands commands, Action<string> log,
+        SettingsCoordinator? configuration = null)
     {
         _strings = strings;
         _settings = settings;
@@ -63,6 +69,7 @@ internal sealed class SettingsForm : Form
         _appliedMode = appliedMode;
         _commands = commands;
         _log = log;
+        _configuration = configuration;
 
         Text = T("settings.title");
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -297,9 +304,10 @@ internal sealed class SettingsForm : Form
         _modeTray = Radio(T("display.tray"), _mode == DisplayMode.Tray);
         _modeWidget = Radio(T("display.widget"), _mode == DisplayMode.Widget);
         _modeBoth = Radio(T("display.both"), _mode == DisplayMode.TrayAndWidget);
-        _styleFull = Radio(T("style.full"), _settings.WidgetStyle == "Full");
-        _styleH = Radio(T("style.compactH"), _settings.WidgetStyle == "CompactH");
-        _styleV = Radio(T("style.compactV"), _settings.WidgetStyle == "CompactV");
+        var layout = WidgetViewModel.ParseLayout(_settings.WidgetStyle);
+        _styleFull = Radio(T("style.full"), layout == WidgetLayout.Full);
+        _styleH = Radio(T("style.compactH"), layout == WidgetLayout.CompactHorizontal);
+        _styleV = Radio(T("style.compactV"), layout == WidgetLayout.CompactVertical);
         _topmost = new CheckBox { Text = T("menu.topmost"), Checked = _settings.WidgetTopMost, AutoSize = true };
         page.Controls.Add(Card(T("settings.displayCard"),
             Row(_modeTray, _modeWidget, _modeBoth),
@@ -384,14 +392,11 @@ internal sealed class SettingsForm : Form
     private Control BuildPowerPage()
     {
         var page = Page();
-        var power = _settings.Power;
 
         // Выключение ПК
-        var remaining = power.ShutdownAt is { } at
-            ? Math.Max(1, (int)Math.Round((at - DateTime.Now).TotalMinutes)) : 45;
-        _shutNone = Radio(T("power.shutdownNone"), power.ShutdownAt is null);
-        _shutIn = Radio(T("power.shutdownIn"), power.ShutdownAt is not null);
-        _shutMinutes = Number(remaining, 1, 24 * 60);
+        _shutNone = Radio(T("power.shutdownNone"), true);
+        _shutIn = Radio(T("power.shutdownIn"), false);
+        _shutMinutes = Number(45, 1, 24 * 60);
         _shutAt = Radio(T("power.shutdownAtTime"), false);
         _shutTime = new DateTimePicker
         {
@@ -407,27 +412,62 @@ internal sealed class SettingsForm : Form
             Row(_shutAt, _shutTime)));
 
         // Бодрствование
-        var awakeCustom = power.KeepAwake is ['M', .. var digits] && int.TryParse(digits, out var custom)
-            ? custom : 45;
-        _awakeDefault = Radio(T("power.keepDefault"), power.KeepAwake == "Default");
-        _awakeForever = Radio(T("power.indefinite"), power.KeepAwake == "Indefinite");
-        _awakeFor = Radio(T("power.keepFor"), power.KeepAwake.StartsWith('M'));
-        _awakeMinutes = Number(awakeCustom, 1, 24 * 60);
+        _awakeDefault = Radio(T("power.keepDefault"), true);
+        _awakeForever = Radio(T("power.indefinite"), false);
+        _awakeFor = Radio(T("power.keepFor"), false);
+        _awakeMinutes = Number(45, 1, 24 * 60);
         Link(_awakeDefault, _awakeForever, _awakeFor);
         page.Controls.Add(Card(T("power.keepAwake"),
             Row(_awakeDefault),
             Row(_awakeForever, _awakeFor, _awakeMinutes, new Label { Text = T("power.minutesShort") })));
 
         // Защита от перегрева
-        _overheatOn = new CheckBox { Text = T("power.overheatOn"), Checked = power.OverheatProtection, AutoSize = true };
-        _overTemp = Number((decimal)power.OverheatTemp, 50, 115);
-        _overMinutes = Number(power.OverheatSeconds / 60m, 1, 60);
+        _overheatOn = new CheckBox { Text = T("power.overheatOn"), AutoSize = true };
+        _overTemp = Number(50, 50, 115);
+        _overMinutes = Number(1, 1, 60);
         page.Controls.Add(Card(T("power.overheat"),
             _overheatOn,
             Row(new Label { Text = T("power.overheatIf") }, _overTemp, new Label { Text = "°C" },
                 new Label { Text = T("power.overheatLonger") }, _overMinutes,
                 new Label { Text = T("power.minutesShort") })));
+        ReloadPower();
         return page;
+    }
+
+    // При изменении из трея или истечении срока не затираем правки в соседних группах.
+    internal void ReloadPower()
+    {
+        if (IsDisposed || Disposing) return;
+        var power = _settings.Power;
+        if (_shownShutdownMinutes is null || _shownShutdownAt != power.ShutdownAt)
+        {
+            _shownShutdownAt = power.ShutdownAt;
+            _shutNone.Checked = power.ShutdownAt is null;
+            _shutIn.Checked = power.ShutdownAt.HasValue;
+            var remaining = power.ShutdownAt is { } at
+                ? (decimal)Math.Ceiling((at - DateTime.Now).TotalMinutes) : 45;
+            _shutMinutes.Value = decimal.Clamp(remaining, _shutMinutes.Minimum, _shutMinutes.Maximum);
+            _shownShutdownMinutes = _shutMinutes.Value;
+        }
+
+        var awake = (power.KeepAwake, power.KeepAwakeUntil);
+        if (_shownAwake != awake)
+        {
+            _shownAwake = awake;
+            _awakeDefault.Checked = power.KeepAwake == "Default";
+            _awakeForever.Checked = power.KeepAwake == "Indefinite";
+            _awakeFor.Checked = power.KeepAwake.StartsWith('M');
+            var minutes = power.KeepAwake is ['M', .. var digits] && int.TryParse(digits, out var custom)
+                ? custom : 45;
+            _awakeMinutes.Value = decimal.Clamp(minutes, _awakeMinutes.Minimum, _awakeMinutes.Maximum);
+        }
+
+        var overheat = (power.OverheatProtection, power.OverheatTemp, power.OverheatSeconds);
+        if (_shownOverheat == overheat) return;
+        _shownOverheat = overheat;
+        _overheatOn.Checked = power.OverheatProtection;
+        _overTemp.Value = decimal.Clamp((decimal)power.OverheatTemp, _overTemp.Minimum, _overTemp.Maximum);
+        _overMinutes.Value = decimal.Clamp(power.OverheatSeconds / 60m, _overMinutes.Minimum, _overMinutes.Maximum);
     }
 
     // ---- вкладка «Общие» ----
@@ -510,39 +550,35 @@ internal sealed class SettingsForm : Form
 
     private async Task LoadAutostartAsync()
     {
+        if (_configuration is null) return;
         try
         {
+            await _configuration.WaitForIdleAsync();
+            if (IsDisposed) return;
             var enabled = await Autostart.IsEnabledAsync();
-            if (!IsDisposed)
-            {
-                _autostart.Checked = enabled;
-                _autostart.Enabled = true;
-            }
+            if (IsDisposed) return;
+            _autostart.Checked = enabled;
+            _autostart.Enabled = true;
         }
-        catch
+        catch (Exception error)
         {
-            // Оставляем выключенным.
+            _log($"Проверка автозапуска: {error.Message}");
+            if (!IsDisposed) _autostart.Text = $"{T("menu.autostart")} — {error.Message}";
         }
     }
 
     private async Task ChangeAutostartAsync()
     {
+        if (_configuration is null) return;
         _autostart.Enabled = false;
-        try
-        {
-            var error = await Autostart.SetAsync(_autostart.Checked);
-            if (error is not null)
-            {
-                _log($"Автозапуск: ошибка — {error}");
-                _autostart.Checked = await Autostart.IsEnabledAsync();
-            }
-        }
-        catch (Exception error)
-        {
-            _log($"Автозапуск: ошибка — {error.Message}");
-        }
-        if (!IsDisposed)
-            _autostart.Enabled = true;
+        var desired = _autostart.Checked;
+        var error = await _configuration.SetAutostartAsync(desired);
+        if (IsDisposed) return;
+        await LoadAutostartAsync();
+        if (IsDisposed) return;
+        if (_autostart.Enabled && _autostart.Checked != desired) error ??= T("settings.autostartFailed");
+        if (error is not null)
+            MessageBox.Show(this, error, T("menu.autostart"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
     // ---- применение по OK ----
@@ -558,7 +594,7 @@ internal sealed class SettingsForm : Form
         if (mode != _mode)
             _commands.SelectMode(mode);
 
-        var style = _styleFull.Checked ? "Full" : _styleH.Checked ? "CompactH" : "CompactV";
+        var style = _styleFull.Checked ? "Full" : _styleH.Checked ? "CompactHorizontal" : "CompactVertical";
         if (style != _settings.WidgetStyle)
             _commands.SelectStyle(style);
         if (_topmost.Checked != _settings.WidgetTopMost)
@@ -596,7 +632,8 @@ internal sealed class SettingsForm : Form
         }
         else if (_shutIn.Checked)
         {
-            _commands.SetShutdownTimer((int)_shutMinutes.Value);
+            if (_shownShutdownAt is null || _shutMinutes.Value != _shownShutdownMinutes)
+                _commands.SetShutdownTimer((int)_shutMinutes.Value);
         }
         else
         {
@@ -612,11 +649,12 @@ internal sealed class SettingsForm : Form
         if (keep != power.KeepAwake)
             _commands.SetKeepAwake(keep);
 
-        if (_overheatOn.Checked != power.OverheatProtection)
-            _commands.SetOverheat(_overheatOn.Checked);
-        if ((float)_overTemp.Value != power.OverheatTemp)
-            _commands.SetOverheatTemp((float)_overTemp.Value);
-        if ((int)_overMinutes.Value * 60 != power.OverheatSeconds)
-            _commands.SetOverheatSeconds((int)_overMinutes.Value * 60);
+        // Команды могут синхронно вызвать ReloadPower. Сначала фиксируем все три поля.
+        var enabled = _overheatOn.Checked;
+        var threshold = (float)_overTemp.Value;
+        var seconds = (int)decimal.Round(_overMinutes.Value * 60m);
+        if (enabled != power.OverheatProtection) _commands.SetOverheat(enabled);
+        if (threshold != power.OverheatTemp) _commands.SetOverheatTemp(threshold);
+        if (seconds != power.OverheatSeconds) _commands.SetOverheatSeconds(seconds);
     }
 }

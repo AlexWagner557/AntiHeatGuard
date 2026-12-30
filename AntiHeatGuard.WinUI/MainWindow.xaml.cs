@@ -17,6 +17,12 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) => View.OnWindowClosed();
     }
 
+    internal void ReloadPower() => View.ReloadPower();
+
+    internal void ReloadHardware() => View.ReloadHardware();
+
+    internal void ShowIssues() => View.ShowIssues();
+
     internal void ReloadWidgetSettings() => View.ReloadWidgetSettings();
 
     internal void RefreshFanModes() => View.RefreshFanModes();

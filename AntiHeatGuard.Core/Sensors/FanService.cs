@@ -4,6 +4,7 @@ namespace SysTempControl;
 internal sealed class FanService : IFanService
 {
     private readonly FanHardwareSource? _lhm;
+    private readonly MsiAcpiWmi _wmi = new();
     private readonly MsiFanSource _msi;
     private readonly FanSnapshots _snapshots;
     private readonly FanControlEngine _control;
@@ -37,16 +38,25 @@ internal sealed class FanService : IFanService
             _lhm = null;
         }
 
-        _msi = new MsiFanSource(log, nameTemplate);
-        var controller = new MsiFanController(log);
-        _readings = (_lhm?.Readings ?? Enumerable.Empty<FanReading>())
-            .Concat(_msi.Readings).ToArray();
-        Readings = Array.AsReadOnly(_readings);
-        _snapshots = new FanSnapshots(_readings.Length);
-        _control = new FanControlEngine(_readings, new FanControlBackend(_lhm, _msi, controller),
-            (index, percent) => _snapshots.SamplingPercentBuffer[index] = percent, log,
-            _msi.Readings.Count == 2 ? MsiCoolerBoost.Create(log) : null);
-        _pollLoop = new SensorPollLoop(Update, ReleaseSources, log);
+        try
+        {
+            _msi = new MsiFanSource(_wmi, log, nameTemplate);
+            var controller = new MsiFanController(_wmi, log);
+            _readings = (_lhm?.Readings ?? Enumerable.Empty<FanReading>())
+                .Concat(_msi.Readings).ToArray();
+            Readings = Array.AsReadOnly(_readings);
+            _snapshots = new FanSnapshots(_readings.Length);
+            _control = new FanControlEngine(_readings, new FanControlBackend(_lhm, _msi, controller),
+                (index, percent) => _snapshots.SamplingPercentBuffer[index] = percent, log,
+                _msi.Readings.Count == 2 ? MsiCoolerBoost.Create(_wmi, log) : null);
+            _pollLoop = new SensorPollLoop(Update, ReleaseSources, log);
+        }
+        catch
+        {
+            DisposeSources();
+            throw;
+        }
+
         try
         {
             ReadRpms();
@@ -113,6 +123,12 @@ internal sealed class FanService : IFanService
     private void ReleaseSources()
     {
         try { _control.ReleaseControls(); }
+        finally { DisposeSources(); }
+    }
+
+    private void DisposeSources()
+    {
+        try { _wmi.Dispose(); }
         finally { _lhm?.Dispose(); }
     }
 }

@@ -52,8 +52,9 @@ public sealed class WidgetForm : Form
 
     public void ApplyStyle(string style)
     {
-        Compact = style is "CompactH" or "CompactV";
-        CompactHorizontal = style != "CompactV";
+        var layout = WidgetViewModel.ParseLayout(style);
+        Compact = layout != WidgetLayout.Full;
+        CompactHorizontal = layout == WidgetLayout.CompactHorizontal;
         Relayout();
     }
 

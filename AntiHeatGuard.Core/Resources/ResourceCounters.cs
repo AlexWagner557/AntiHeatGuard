@@ -9,8 +9,8 @@ internal sealed class ResourceCounters : IDisposable
     private const uint MoreData = 0x800007D2;
     private readonly nint _query;
     private readonly nint _cpu, _clock, _disks, _gpu;
-    private nint _buffer;
-    private uint _capacity;
+    // PDH записывает в массив указатели на имена внутри него же. Адрес должен быть стабилен до конца разбора.
+    private byte[] _buffer = [];
     internal GpuLoad Graphics { get; } = new();
     internal Dictionary<string, double> Disks { get; } = [];
 
@@ -50,35 +50,40 @@ internal sealed class ResourceCounters : IDisposable
     private void ReadInstances(nint counter)
     {
         if (counter == 0) return;
-        var size = _capacity;
-        var result = PdhGetFormattedCounterArrayW(counter, DoubleFormat, ref size, out var count, _buffer);
+        var size = (uint)_buffer.Length;
+        var address = size == 0 ? 0 : Marshal.UnsafeAddrOfPinnedArrayElement(_buffer, 0);
+        var result = PdhGetFormattedCounterArrayW(counter, DoubleFormat, ref size, out var count, address);
         if (result == MoreData)
         {
             size = checked(size + 4096);
-            var larger = Marshal.AllocHGlobal(checked((int)size));
-            Marshal.FreeHGlobal(_buffer);
-            _buffer = larger;
-            _capacity = size;
-            result = PdhGetFormattedCounterArrayW(counter, DoubleFormat, ref size, out count, _buffer);
+            _buffer = GC.AllocateArray<byte>(checked((int)size), pinned: true);
+            address = Marshal.UnsafeAddrOfPinnedArrayElement(_buffer, 0);
+            result = PdhGetFormattedCounterArrayW(counter, DoubleFormat, ref size, out count, address);
         }
         if (result != 0) return;
 
-        var stride = Marshal.SizeOf<CounterItem>();
-        for (int i = 0; i < count; i++)
+        var items = MemoryMarshal.Cast<byte, CounterItem>(_buffer.AsSpan());
+        if (count > items.Length) return;
+        foreach (ref readonly var item in items[..(int)count])
         {
-            var item = Marshal.PtrToStructure<CounterItem>(_buffer + i * stride);
             if (item.Value.Status > 1 || !double.IsFinite(item.Value.Number)) continue;
-            var name = Marshal.PtrToStringUni(item.Name);
-            if (name is null) continue;
+            var offset = item.Name - address;
+            if ((nuint)offset >= (nuint)_buffer.Length) continue;
+            var text = MemoryMarshal.Cast<byte, char>(_buffer.AsSpan((int)offset));
+            var length = text.IndexOf('\0');
+            if (length <= 0) continue;
+
+            // В одном кадре GPU могут быть сотни счётчиков. Имя нужно только на время разбора.
+            var name = text[..length];
             if (counter == _gpu) Graphics.Add(name, item.Value.Number);
-            else if (name.Length > 0 && char.IsAsciiDigit(name[0])) Disks[name] = Math.Clamp(100 - item.Value.Number, 0, 100);
+            else if (char.IsAsciiDigit(name[0])) Disks[name.ToString()] = Math.Clamp(100 - item.Value.Number, 0, 100);
         }
     }
 
     public void Dispose()
     {
         if (_query != 0) PdhCloseQuery(_query);
-        Marshal.FreeHGlobal(_buffer);
+        _buffer = [];
     }
 
     [StructLayout(LayoutKind.Sequential)]

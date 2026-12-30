@@ -27,7 +27,7 @@ public sealed class WidgetRowViewModel : ObservableObject, IDisposable
     {
         Source = source;
         Source.PropertyChanged += OnSourceChanged;
-        RefreshValue();
+        if (source.Enabled) RefreshValue();
     }
 
     internal IDisplayRow Source { get; }
@@ -82,10 +82,11 @@ public sealed class WidgetRowViewModel : ObservableObject, IDisposable
 
     private void OnSourceChanged(object? sender, PropertyChangedEventArgs args)
     {
+        if (!Source.Enabled) return;
         if (args.PropertyName == nameof(IDisplayRow.DisplayName)) OnPropertyChanged(nameof(FullName));
         // Модель публикует несколько вычисляемых подписей; Value — единый сигнал нового кадра.
         if (string.IsNullOrEmpty(args.PropertyName)
-            || args.PropertyName == nameof(IDisplayRow.Value)) RefreshValue();
+            || args.PropertyName is nameof(IDisplayRow.Value) or nameof(IDisplayRow.Enabled)) RefreshValue();
     }
 
     public void Dispose() => Source.PropertyChanged -= OnSourceChanged;
