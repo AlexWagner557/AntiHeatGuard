@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -7,6 +8,46 @@ internal static class ScheduleIdentity
 {
     internal const string Folder = "AntiHeatGuard";
     internal const string ShutdownTask = Folder + @"\AHG-DailyShutdown";
+
+    private static readonly string[] ApplicationNames =
+        ["AntiHeatGuard.WinUI.exe", "AntiHeatGuard.WinForms.exe", "AntiHeatGuard.exe", "SysTempControl.exe"];
+
+    internal static string? CurrentExecutable =>
+        Environment.ProcessPath is { } path && IsApplication(path) ? path : null;
+
+    internal static bool IsApplication(string path) =>
+        Path.IsPathFullyQualified(path) && ApplicationNames.Contains(Path.GetFileName(path), StringComparer.OrdinalIgnoreCase);
+
+    // Вызывается в фоне только при смене пути. Не подменяем второй интерфейс или более новую копию.
+    internal static bool CanReplace(string previous, string current)
+    {
+        if (!IsApplication(previous)) return false;
+        if (previous.Equals(current, StringComparison.OrdinalIgnoreCase)) return true;
+        var name = Path.GetFileName(previous);
+        if (!name.Equals(Path.GetFileName(current), StringComparison.OrdinalIgnoreCase)
+            && !name.Equals("AntiHeatGuard.exe", StringComparison.OrdinalIgnoreCase)
+            && !name.Equals("SysTempControl.exe", StringComparison.OrdinalIgnoreCase)) return false;
+
+        // Не обращаемся к сетевым папкам из импортированного профиля.
+        if (previous.StartsWith(@"\\", StringComparison.Ordinal)) return false;
+        try
+        {
+            var file = FileVersionInfo.GetVersionInfo(previous);
+            if (file.ProductName?.StartsWith("Anti Heat Guard", StringComparison.OrdinalIgnoreCase) != true
+                && !string.Equals(file.ProductName, "SysTempControl", StringComparison.OrdinalIgnoreCase)) return false;
+
+            var version = new Version(file.FileMajorPart, file.FileMinorPart, file.FileBuildPart, file.FilePrivatePart);
+            return version <= typeof(ScheduleIdentity).Assembly.GetName().Version;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return true; // Папка предыдущей версии уже удалена.
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+    }
 
     internal static string ProgramTask(string id)
     {

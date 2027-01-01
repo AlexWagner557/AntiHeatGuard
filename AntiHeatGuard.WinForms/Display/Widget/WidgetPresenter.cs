@@ -57,6 +57,7 @@ internal sealed class WidgetPresenter(
 
     private void SavePosition(Point location)
     {
+        if (settings.WidgetLeft == location.X && settings.WidgetTop == location.Y) return;
         settings.WidgetLeft = location.X;
         settings.WidgetTop = location.Y;
         savePosition();

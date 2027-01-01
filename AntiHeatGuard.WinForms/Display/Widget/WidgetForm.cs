@@ -10,6 +10,7 @@ public sealed class WidgetForm : Form
     private Size _regionSize;
     private (IDisplayRow Row, float? Value)[]? _lastFrame;
     private bool _dragging;
+    private bool _displayChanged;
     private Point _dragOffset;
 
     public bool Compact { get; private set; }
@@ -106,6 +107,30 @@ public sealed class WidgetForm : Form
         WidgetWindow.SetOrder(this, topMost: false);
     }
 
+    protected override void WndProc(ref Message m)
+    {
+        const int wmDisplayChange = 0x007E;
+        const int wmSettingChange = 0x001A;
+        const int setWorkArea = 0x002F;
+        base.WndProc(ref m);
+        if (m.Msg != wmDisplayChange && !(m.Msg == wmSettingChange && m.WParam == setWorkArea)) return;
+        if (_displayChanged || !Visible || !IsHandleCreated) return;
+
+        _displayChanged = true;
+        BeginInvoke(RestoreAfterDisplayChange);
+    }
+
+    private void RestoreAfterDisplayChange()
+    {
+        if (!_displayChanged || _dragging || IsDisposed) return;
+        _displayChanged = false;
+        if (!Visible) return;
+        var work = Screen.FromRectangle(Bounds).WorkingArea;
+        if (work.Width <= 0 || work.Height <= 0) return;
+        Location = WidgetWindow.ResolveLocation(Location, Size, work, [work]);
+        _onMoved(Location);
+    }
+
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
         base.OnDpiChanged(e);
@@ -162,7 +187,10 @@ public sealed class WidgetForm : Form
     protected override void OnMouseCaptureChanged(EventArgs e)
     {
         if (!Capture)
+        {
             _dragging = false;
+            RestoreAfterDisplayChange();
+        }
         base.OnMouseCaptureChanged(e);
     }
 

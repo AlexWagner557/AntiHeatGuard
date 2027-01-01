@@ -21,8 +21,9 @@ internal static class Program
 
         try
         {
-            using var context = new TrayAppContext(Option(args, "--mode="));
-            using var exitTimer = CreateExitTimer(Option(args, "--selftest="), context.ExitThread);
+            var selfTest = Option(args, "--selftest=");
+            using var context = new TrayAppContext(Option(args, "--mode="), TryGetExitInterval(selfTest, out _));
+            using var exitTimer = CreateExitTimer(selfTest, context.ExitThread);
             Application.Run(context);
         }
         catch (Exception error)

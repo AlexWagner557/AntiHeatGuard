@@ -28,7 +28,8 @@ public sealed partial class WidgetWindow : Window
     private string? _style;
     private bool? _shadow;
     private (bool Transparent, bool AccentOnly, string Accent)? _appearance;
-    private bool _contentSizeInitialized;
+    private readonly WidgetPlacement _placement = ((App)Application.Current).WidgetPlacement;
+    private bool _checkPosition;
     private bool _allowClose;
 
     internal event Action? CloseRequested;
@@ -67,6 +68,7 @@ public sealed partial class WidgetWindow : Window
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         foreach (var row in ViewModel.Rows) row.PropertyChanged += OnRowPropertyChanged;
         Root.Loaded += OnResizeRequested;
+        _placement.Register(this, _hwnd);
     }
 
     public WidgetViewModel ViewModel { get; }
@@ -82,7 +84,7 @@ public sealed partial class WidgetWindow : Window
         using var scope = _uiDiagnostics.Measure("Widget.ApplySettings");
         if (_settings is null || restorePosition)
         {
-            _contentSizeInitialized = false;
+            _checkPosition = true;
             RestorePosition(settings);
         }
         _settings = settings;
@@ -133,6 +135,7 @@ public sealed partial class WidgetWindow : Window
     {
         using var scope = _uiDiagnostics.Measure("Widget.Show");
         ShowRequested = true;
+        _checkPosition = true;
         if (ViewModel.Rows.Count == 0) return;
         _appWindow.Show(activateWindow: false);
         UpdateDragRegion();
@@ -155,6 +158,7 @@ public sealed partial class WidgetWindow : Window
         if (_allowClose) return;
         // Позицию сохраняет завершение перемещения. При импорте здесь уже новая конфигурация.
         _allowClose = true;
+        _placement.Unregister(this, _hwnd);
         _input.EnteredMoveSize -= OnMoveStarted;
         _input.ExitedMoveSize -= OnMoveFinished;
         _appWindow.Closing -= OnAppWindowClosing;
@@ -236,9 +240,16 @@ public sealed partial class WidgetWindow : Window
     private void OnMoveFinished(InputNonClientPointerSource sender, ExitedMoveSizeEventArgs args)
     {
         IsMoving = false;
-        ResizeToContent();
-        SavePosition();
+        CheckDisplay();
         MoveFinished?.Invoke();
+    }
+
+    internal void CheckDisplay()
+    {
+        if (_allowClose || !ShowRequested) return;
+        // Во время перетаскивания и при пустом списке проверку выполнит следующая раскладка.
+        _checkPosition = true;
+        ResizeToContent();
     }
 
     private void SavePosition()
@@ -279,6 +290,9 @@ public sealed partial class WidgetWindow : Window
             if (_appWindow.IsVisible) _appWindow.Hide();
             return;
         }
+        // Windows может свернуть окна отключённого монитора. Возвращаем только запрошенное окно со строками.
+        if (_checkPosition && _presenter.State == OverlappedPresenterState.Minimized)
+            _presenter.Restore(false);
         if (!_appWindow.IsVisible) _appWindow.Show(activateWindow: false);
         using var scope = _uiDiagnostics.Measure("Widget.ResizeToContent");
         var scale = Root.XamlRoot?.RasterizationScale ?? 1.0;
@@ -307,24 +321,12 @@ public sealed partial class WidgetWindow : Window
         var current = _appWindow.Size;
         var sizeChanged = current.Width != width || current.Height != height;
         if (sizeChanged) _appWindow.Resize(new SizeInt32(width, height));
-        if (sizeChanged || !_contentSizeInitialized) KeepInsideWorkArea(width, height);
-        _contentSizeInitialized = true;
-    }
-
-    private void KeepInsideWorkArea(int width, int height)
-    {
-        using var scope = _uiDiagnostics.Measure("Widget.KeepInsideWorkArea");
-        var area = DisplayArea.GetFromWindowId(_appWindow.Id, DisplayAreaFallback.Primary);
-        if (area is null) return;
-        var work = area.WorkArea;
-        var position = _appWindow.Position;
-        var x = Math.Min(position.X, work.X + work.Width - width - 12);
-        var y = Math.Min(position.Y, work.Y + work.Height - height - 12);
-        x = Math.Max(work.X + 12, x);
-        y = Math.Max(work.Y + 12, y);
-        if (x == position.X && y == position.Y) return;
-        _appWindow.Move(new PointInt32(x, y));
-        SavePosition();
+        if (!sizeChanged && !_checkPosition) return;
+        if (_placement.KeepVisible(this, width, height))
+        {
+            _checkPosition = false;
+            SavePosition();
+        }
     }
 
     private void RestorePosition(AppSettings settings)
@@ -335,18 +337,28 @@ public sealed partial class WidgetWindow : Window
         _appWindow.Resize(new SizeInt32(width, height));
         var left = _resources ? settings.ResourcesLeft : settings.WidgetLeft;
         var top = _resources ? settings.ResourcesTop : settings.WidgetTop;
-        if (left != -1 && top != -1)
+        if (left != -1 || top != -1)
         {
             _appWindow.Move(new PointInt32(left, top));
             return;
         }
 
-        var area = DisplayArea.GetFromWindowId(_appWindow.Id, DisplayAreaFallback.Primary);
-        if (area is null) return;
-        var work = area.WorkArea;
+        var work = WorkArea();
+        if (work.IsEmpty) return;
         _appWindow.Move(new PointInt32(
             work.X + work.Width - width - 24 - (_resources ? width + 12 : 0),
             work.Y + work.Height - height - 24));
+    }
+
+    internal System.Drawing.Rectangle WorkArea()
+    {
+        // rcWork уже в координатах виртуального экрана, в том числе у мониторов слева и сверху.
+        const uint nearest = 2;
+        var monitor = MonitorFromWindow(_hwnd, nearest);
+        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        if (monitor == 0 || !GetMonitorInfoW(monitor, ref info)) return System.Drawing.Rectangle.Empty;
+        var work = info.Work;
+        return System.Drawing.Rectangle.FromLTRB(work.Left, work.Top, work.Right, work.Bottom);
     }
 
     private void ConfigureWindow(IntPtr hwnd, bool shadowEnabled)
@@ -438,6 +450,21 @@ public sealed partial class WidgetWindow : Window
         internal int Right;
         internal int Top;
         internal int Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern nint MonitorFromWindow(nint hwnd, uint flags);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern bool GetMonitorInfoW(nint monitor, ref MonitorInfo info);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        internal int Size;
+        internal NativeRect Monitor;
+        internal NativeRect Work;
+        internal int Flags;
     }
 
     [StructLayout(LayoutKind.Sequential)]

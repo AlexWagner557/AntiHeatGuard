@@ -8,14 +8,30 @@ internal sealed class SettingsCoordinator(AppSettings settings, SettingsStore st
     private bool _closing;
 
     // Чтение языка и создание файлов перевода синхронные, в том числе при первом запуске.
-    internal static Task<(AppSettings Settings, Strings Strings)> LoadAsync(SettingsStore source, IDiagnosticLog diagnostics) =>
+    internal static Task<(AppSettings Settings, Strings Strings)> LoadAsync(
+        SettingsStore source, IDiagnosticLog diagnostics, bool selfTest = false) =>
         Task.Run(async () =>
         {
             var loaded = await source.LoadAsync().ConfigureAwait(false);
+            if (!selfTest) RelocatePrograms(loaded.Schedules);
             diagnostics.SetEnabled(loaded.LoggingEnabled);
             var strings = Strings.Load(loaded.Language, diagnostics.Write);
             Strings.EnsureDefaultFiles(diagnostics.Write);
             return (loaded, strings);
+        });
+
+    internal Task<string?> SynchronizeStartupAsync() =>
+        Enqueue(async () =>
+        {
+            if (store.ReadError is { } error) return error;
+            string? startupError = null;
+            try { await Autostart.ReconcileAsync(log); }
+            catch (Exception ex) { startupError = $"AHG-Autostart: {ex.Message}"; }
+
+            // Ошибка одного задания не блокирует остальные расписания.
+            var scheduleError = await SynchronizeCoreAsync(clear: false);
+            if (startupError is null) return scheduleError;
+            return scheduleError is null ? startupError : startupError + Environment.NewLine + scheduleError;
         });
 
     internal Task<string?> SynchronizeAsync(bool clear = false) =>
@@ -31,6 +47,7 @@ internal sealed class SettingsCoordinator(AppSettings settings, SettingsStore st
                 ? new AppSettings { Language = settings.Language }
                 : await SettingsTransfer.ImportAsync(importPath);
             if (importPath is null) SettingsNormalization.Apply(next);
+            else await Task.Run(() => RelocatePrograms(next.Schedules));
             if (_closing) return null;
 
             next.Schedules.MergeManagedFrom(settings.Schedules);
@@ -70,6 +87,14 @@ internal sealed class SettingsCoordinator(AppSettings settings, SettingsStore st
             log(error.Message);
             return error.Message;
         }
+    }
+
+    // Только при загрузке или импорте, до передачи профиля интерфейсу. Ручное редактирование не перехватываем.
+    private static void RelocatePrograms(ScheduleSettings schedules)
+    {
+        if (ScheduleIdentity.CurrentExecutable is not { } exe) return;
+        foreach (var program in schedules.Programs)
+            if (ScheduleIdentity.CanReplace(program.Path, exe)) program.Path = exe;
     }
 
     private async Task<string?> SynchronizeCoreAsync(bool clear)

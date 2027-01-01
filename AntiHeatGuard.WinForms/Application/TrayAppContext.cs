@@ -10,6 +10,7 @@ public sealed class TrayAppContext : ApplicationContext
     private readonly TrayIconController _tray = new();
     private readonly CancellationTokenSource _stopping = new();
     private readonly string? _forceMode;
+    private readonly bool _selfTest;
     private Strings _strings = Strings.Load(Strings.DefaultCode);
     private readonly ToolStripMenuItem _startupStatus;
 
@@ -33,9 +34,10 @@ public sealed class TrayAppContext : ApplicationContext
     private volatile bool _exitRequested;
     private bool _disposed;
 
-    public TrayAppContext(string? forceMode = null)
+    public TrayAppContext(string? forceMode = null, bool selfTest = false)
     {
         _forceMode = forceMode;
+        _selfTest = selfTest;
         _startupStatus = new ToolStripMenuItem(_strings.T("menu.startupLoading")) { Enabled = false };
         _menu = BuildStartupMenu();
         try
@@ -76,7 +78,7 @@ public sealed class TrayAppContext : ApplicationContext
     {
         try
         {
-            (_settings, _strings) = await SettingsCoordinator.LoadAsync(_store, _log);
+            (_settings, _strings) = await SettingsCoordinator.LoadAsync(_store, _log, _selfTest);
             if (_exitRequested) return;
 
             UiTheme.Configure(_settings.UiTransparency, _settings.UiAccent);
@@ -103,7 +105,7 @@ public sealed class TrayAppContext : ApplicationContext
             _monitor.StartPolling(5000);
             if (_store.ReadError is { } problem)
                 Warn(_strings.T("settings.recovery", problem));
-            else if (await _configuration.SynchronizeAsync() is { } error && !_exitRequested)
+            else if (!_selfTest && await _configuration.SynchronizeStartupAsync() is { } error && !_exitRequested)
                 Warn(_strings.T("settings.partial", error));
             if (!_exitRequested && _hardware.Error is { } issue)
                 Warn(_strings.T("hardware.failed", issue));

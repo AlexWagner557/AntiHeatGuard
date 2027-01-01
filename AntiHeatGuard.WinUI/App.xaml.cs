@@ -23,6 +23,7 @@ public partial class App : Application
     private UiStallMonitor? _uiDiagnostics;
     private ReadingUpdateCoordinator? _readingUpdates;
     private ICoolingModeCoordinator? Cooling => Hardware.Cooling;
+    internal WidgetPlacement WidgetPlacement { get; private set; } = null!;
     private WidgetLifecycleController? _widgets;
     internal ResourceWidgetController ResourceWidget { get; private set; } = null!;
     private TrayController? _tray;
@@ -72,6 +73,7 @@ public partial class App : Application
         _uiDiagnostics.SetEnabled(Settings.LoggingEnabled);
 
         // Сначала лёгкий каркас с подписями; аппаратные источники подменят его в этом же окне.
+        WidgetPlacement = new WidgetPlacement(_dispatcherQueue, Log);
         _widgets = new WidgetLifecycleController(Settings, WidgetPlaceholderSources.Create(), _store,
             _uiDiagnostics);
         _widgets.MoveFinished += () =>
@@ -92,7 +94,7 @@ public partial class App : Application
 
     private async Task ApplyStartupSchedulesAsync()
     {
-        if (await Configuration.SynchronizeAsync() is { } error && !_exiting)
+        if (await Configuration.SynchronizeStartupAsync() is { } error && !_exiting)
             Warn(Loc.T("ui.scheduler") + Environment.NewLine + error);
     }
 
@@ -526,6 +528,7 @@ public partial class App : Application
         ResourceWidget.RowsChanged -= LoadTrayResources;
         ResourceWidget.Stop();
         _widgets?.CloseForExit();
+        WidgetPlacement.Dispose();
         _tray?.Dispose();
         _window?.Close();
         _uiDiagnostics?.Dispose();

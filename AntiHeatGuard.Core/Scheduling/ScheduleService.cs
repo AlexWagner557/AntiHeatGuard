@@ -45,11 +45,6 @@ internal sealed class ScheduleService(Action<string> log)
     private async Task<string?> ApplySnapshotAsync(ScheduleSettings settings, CancellationToken token)
     {
         var errors = new List<string>();
-        if (await Autostart.RemoveLegacyAsync(token).ConfigureAwait(false))
-        {
-            var migrationError = await Autostart.SetAsync(true, token).ConfigureAwait(false);
-            if (migrationError is not null) errors.Add($"Перенос автозапуска: {migrationError}");
-        }
         await ApplyShutdown(settings, errors, token).ConfigureAwait(false);
 
         var desired = settings.Programs.Where(program => program.Enabled)

@@ -8,6 +8,30 @@ internal static class ScheduledTaskDefinition
 {
     private static readonly XNamespace Ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
 
+    private const string Author = "AHG — Anti Heat Guard";
+    private static string Description => $"Создано AHG (Anti Heat Guard). Папка запуска AHG: {AppContext.BaseDirectory}";
+
+    internal static bool IsOurs(XElement? registration, string name)
+    {
+        // При выводе в OEM-кодировке schtasks заменяет длинное тире дефисом.
+        var author = registration?.Element(Ns + "Author")?.Value;
+        var uri = registration?.Element(Ns + "URI")?.Value;
+        return author?.Replace('—', '-') == Author.Replace('—', '-')
+            && string.Equals(uri?.TrimStart('\\'), name, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static string MoveLogon(XElement task, string executable)
+    {
+        // Сохраняем учётную запись, задержку, аргументы, условия и уровень запуска.
+        var registration = task.Element(Ns + "RegistrationInfo")!;
+        registration.SetElementValue(Ns + "Author", Author);
+        registration.SetElementValue(Ns + "Description", Description);
+        var action = task.Element(Ns + "Actions")!.Element(Ns + "Exec")!;
+        action.SetElementValue(Ns + "Command", executable);
+        action.SetElementValue(Ns + "WorkingDirectory", Path.GetDirectoryName(executable));
+        return new XDeclaration("1.0", "UTF-16", null) + Environment.NewLine + task;
+    }
+
     internal static string Logon(string taskName, string executablePath) =>
         Build(taskName, executablePath, "", "HighestAvailable",
             new XElement(Ns + "LogonTrigger",
@@ -55,9 +79,8 @@ internal static class ScheduledTaskDefinition
             new XElement(Ns + "Task",
                 new XAttribute("version", "1.2"),
                 new XElement(Ns + "RegistrationInfo",
-                    new XElement(Ns + "Author", "AHG — Anti Heat Guard"),
-                    new XElement(Ns + "Description",
-                        $"Создано AHG (Anti Heat Guard). Папка запуска AHG: {AppContext.BaseDirectory}"),
+                    new XElement(Ns + "Author", Author),
+                    new XElement(Ns + "Description", Description),
                     new XElement(Ns + "URI", @"\" + taskName.TrimStart('\\'))),
                 new XElement(Ns + "Triggers", trigger),
                 new XElement(Ns + "Principals",
